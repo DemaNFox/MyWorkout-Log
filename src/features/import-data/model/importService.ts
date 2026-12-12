@@ -36,12 +36,17 @@ export class ImportService {
     if (envelope.type === 'exercise-comments') {
       let importedCommentCount = 0;
       await this.db.transaction(async () => {
+        const catalog = new ExerciseCatalogRepository(this.db);
         await this.prepareCommentExerciseCatalog(
           envelope.payload.comments.map(comment => comment.exerciseId),
           envelope.payload.exerciseDictionary,
         );
+        const comments = await Promise.all(envelope.payload.comments.map(async comment => ({
+          ...comment,
+          exerciseId: await catalog.resolveId(comment.exerciseId),
+        })));
         importedCommentCount = await new ExerciseCommentRepository(this.db).import(
-          envelope.payload.comments,
+          comments,
         );
       });
       return {
@@ -78,6 +83,7 @@ export class ImportService {
   ): Promise<ImportResult> {
     const plans = new PlanRepository(this.db);
     const days = new TrainingDayRepository(this.db);
+    const catalog = new ExerciseCatalogRepository(this.db);
     const importedPlanIds: string[] = [];
 
     await this.db.transaction(async () => {
@@ -90,12 +96,17 @@ export class ImportService {
           const day = await days.createDay(plan.id, dayPayload.name);
           const sortedExercises = [...dayPayload.exercises].sort((left, right) => left.order - right.order);
           for (const exercise of sortedExercises) {
+            const byName = exercise.exerciseId ? null : await catalog.findByName(exercise.name);
+            const nameMatch = byName &&
+              (!exercise.measurementType || exercise.measurementType === byName.defaultMeasurementType) &&
+              (!exercise.weightMode || exercise.weightMode === byName.defaultWeightMode)
+              ? byName.id : null;
             await days.addExercise({
               trainingDayId: day.id,
               name: exercise.name,
               exerciseId: exercise.exerciseId
-                ? resolvedExerciseIds.get(exercise.exerciseId) ?? exercise.exerciseId
-                : null,
+                ? resolvedExerciseIds.get(exercise.exerciseId) ?? await catalog.resolveId(exercise.exerciseId)
+                : nameMatch,
               metricType: exercise.metricType ?? 'reps',
               ...(exercise.measurementType
                 ? { measurementType: exercise.measurementType }
@@ -126,6 +137,11 @@ export class ImportService {
     );
 
     for (const metadata of exerciseDictionary) {
+      const canonicalId = await catalog.resolveId(metadata.id);
+      if (canonicalId !== metadata.id) {
+        resolvedIds.set(metadata.id, canonicalId);
+        continue;
+      }
       const byId = await catalog.getById(metadata.id);
       if (byId) {
         if (!hasCompatibleIdentity(byId, metadata)) {
@@ -146,8 +162,9 @@ export class ImportService {
 
     for (const plannedExercise of exercises) {
       const originalId = plannedExercise.exerciseId;
-      const resolvedId = originalId ? resolvedIds.get(originalId) ?? originalId : null;
+      const resolvedId = originalId ? resolvedIds.get(originalId) ?? await catalog.resolveId(originalId) : null;
       if (resolvedId && await catalog.getById(resolvedId)) {
+        if (originalId && resolvedId !== originalId) resolvedIds.set(originalId, resolvedId);
         continue;
       }
       const byName = await catalog.findByName(plannedExercise.name);

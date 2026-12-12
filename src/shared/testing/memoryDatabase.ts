@@ -106,11 +106,12 @@ export class MemoryDatabase implements Database {
       return 0;
     }
     const assignments = setPart.split(',').map(part => part.trim().split(' = ')[0]);
+    const whereColumn = sql.match(/where\s+([a-z_]+)\s*=\s*\?/i)?.[1] ?? 'id';
     const id = params[assignments.length];
     const rows = this.tables.get(table) ?? [];
     let changes = 0;
     rows.forEach(row => {
-      if (row.id !== id) {
+      if (row[whereColumn] !== id) {
         return;
       }
       changes += 1;
@@ -156,6 +157,12 @@ export class MemoryDatabase implements Database {
     }
     if (query.includes('where source_plan_id = ?')) {
       rows = rows.filter(row => row.source_plan_id === params[0]);
+    }
+    if (query.includes('where source_id = ?')) {
+      rows = rows.filter(row => row.source_id === params[0]);
+    }
+    if (query.includes('where target_id = ?')) {
+      rows = rows.filter(row => row.target_id === params[0]);
     }
     if (query.includes('order by sort_order')) {
       rows.sort((a, b) => Number(a.sort_order) - Number(b.sort_order));

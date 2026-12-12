@@ -1,5 +1,6 @@
 import type { Database } from '@shared/db/types';
 import { getExerciseById } from '@entities/exercise/model/exerciseCatalog';
+import { ExerciseCatalogRepository } from '@entities/exercise/repository/exerciseCatalogRepository';
 
 import { withTrends } from '../lib/calculateExerciseDynamics';
 import { selectExercisePerformance } from '../lib/selectExercisePerformance';
@@ -46,9 +47,10 @@ export class AnalyticsRepository {
        ORDER BY name_snapshot ASC`,
       scope === 'active' ? [activePlanId] : [],
     );
+    const catalogNames = new Map((await new ExerciseCatalogRepository(this.db).list()).map(exercise => [exercise.id, exercise.name]));
     return rows.map(row => ({
       exerciseId: row.exercise_id,
-      name: (row.exercise_id ? getExerciseById(row.exercise_id)?.name : undefined) ?? row.name_snapshot,
+      name: (row.exercise_id ? catalogNames.get(row.exercise_id) ?? getExerciseById(row.exercise_id)?.name : undefined) ?? row.name_snapshot,
       ...(row.metric_type ? { metricType: row.metric_type } : {}),
       ...(row.measurement_type ? { measurementType: row.measurement_type } : {}),
       weightMode: row.weight_mode ?? null,

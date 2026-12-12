@@ -7,6 +7,7 @@ import {
   ExerciseCatalogRepository,
   type CustomExerciseInput,
 } from '@entities/exercise/repository/exerciseCatalogRepository';
+import { ExerciseMergeService, type ExerciseMergePreview } from '@features/exercise-merge/model/exerciseMergeService';
 import type { MeasurementType, WeightMode } from '@shared/types/domain';
 import { Button } from '@shared/ui/Button';
 import { Card } from '@shared/ui/Card';
@@ -83,6 +84,9 @@ export const ExercisesPage = () => {
   const [form, setForm] = useState<CustomExerciseInput>(emptyForm());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [mergeMode, setMergeMode] = useState(false);
+  const [mergeSource, setMergeSource] = useState<Exercise | null>(null);
+  const [mergePreview, setMergePreview] = useState<ExerciseMergePreview | null>(null);
 
   const load = useCallback(async () => {
     setExercises(await new ExerciseCatalogRepository(db).list());
@@ -144,9 +148,61 @@ export const ExercisesPage = () => {
     exercise.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
 
+  const chooseMergeExercise = async (exercise: Exercise) => {
+    if (!mergeSource || mergeSource.id === exercise.id) {
+      setMergeSource(exercise);
+      setMergePreview(null);
+      setQuery('');
+      return;
+    }
+    try {
+      const preview = await new ExerciseMergeService(db).preview(mergeSource.id, exercise.id);
+      setMergePreview(preview);
+      confirmMerge(preview);
+    } catch (error) {
+      Alert.alert('Нельзя объединить', error instanceof Error ? error.message : 'Неизвестная ошибка');
+    }
+  };
+
+  const confirmMerge = (preview: ExerciseMergePreview | null = mergePreview) => {
+    if (!preview) return;
+    Alert.alert(
+      'Объединить упражнения?',
+      `«${preview.sourceName}» → «${preview.targetName}». Перенесутся ${preview.plannedCount} записей в программах, ${preview.historyCount} записей упражнений в тренировках и ${preview.commentCount} комментариев. Значения подходов и старые названия в истории сохранятся. Отменить объединение автоматически нельзя.`,
+      [
+        { text: 'Отмена', style: 'cancel' },
+        { text: 'Объединить', onPress: () => {
+          void new ExerciseMergeService(db).merge(preview.sourceId, preview.targetId)
+            .then(async () => {
+              setMergeMode(false);
+              setMergeSource(null);
+              setMergePreview(null);
+              setQuery('');
+              await load();
+            })
+            .catch((error: unknown) => Alert.alert('Не удалось объединить', error instanceof Error ? error.message : 'Неизвестная ошибка'));
+        } },
+      ],
+    );
+  };
+
   return (
     <Screen title="Упражнения" eyebrow="Каталог" subtitle="Выбирай готовые или добавляй свои.">
       <Button onPress={() => { setEditingId(null); setForm(emptyForm()); setShowForm(current => !current); }} variant="secondary">{showForm ? 'Закрыть форму' : '+ Своё упражнение'}</Button>
+      <Button onPress={() => { setMergeMode(current => !current); setMergeSource(null); setMergePreview(null); setQuery(''); setShowForm(false); }} variant="secondary">
+        {mergeMode ? 'Закрыть объединение' : 'Объединить упражнения'}
+      </Button>
+      {mergeMode ? <Card>
+        <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Объединение упражнений</Text>
+        <Text style={{ color: colors.muted }}>Сначала выберите дубликат, затем основное упражнение. Поиск ниже поможет найти оба.</Text>
+        <Text style={{ color: colors.text }}>Дубликат: {mergeSource?.name ?? 'не выбран'}</Text>
+        {mergePreview ? <>
+          <Text style={{ color: colors.text }}>Основное: {mergePreview.targetName}</Text>
+          <Text style={{ color: colors.muted }}>Программ: {mergePreview.plannedCount} · тренировок: {mergePreview.historyCount} · комментариев: {mergePreview.commentCount}</Text>
+          <Button onPress={() => confirmMerge()}>Подтвердить объединение</Button>
+        </> : null}
+        {mergeSource ? <Button variant="secondary" onPress={() => { setMergeSource(null); setMergePreview(null); setQuery(''); }}>Выбрать другой дубликат</Button> : null}
+      </Card> : null}
       {showForm ? <Card>
         <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>
           {editingId ? 'Изменить упражнение' : 'Новое упражнение'}
@@ -235,7 +291,15 @@ export const ExercisesPage = () => {
               {exercise.isCustom ? 'Своё' : 'Каталог'}
             </Text>
           </View>
-          {exercise.isCustom ? (
+          {mergeMode ? <Button
+            disabled={!!mergeSource && mergeSource.id !== exercise.id &&
+              (mergeSource.defaultMeasurementType !== exercise.defaultMeasurementType ||
+                (mergeSource.defaultWeightMode ?? null) !== (exercise.defaultWeightMode ?? null))}
+            onPress={() => void chooseMergeExercise(exercise)}
+            variant={mergeSource?.id === exercise.id ? 'primary' : 'secondary'}>
+            {!mergeSource ? 'Выбрать дубликат' : mergeSource.id === exercise.id ? 'Дубликат выбран' : 'Сделать основным'}
+          </Button> : null}
+          {!mergeMode && exercise.isCustom ? (
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}><Button onPress={() => edit(exercise)} variant="secondary">Изменить</Button></View>
               <View style={{ flex: 1 }}><Button onPress={() => confirmDelete(exercise)} variant="danger">Удалить</Button></View>

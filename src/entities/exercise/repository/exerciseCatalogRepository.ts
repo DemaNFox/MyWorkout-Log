@@ -46,13 +46,23 @@ export class ExerciseCatalogRepository {
     const customRows = await this.db.getAll<CustomExerciseRow>(
       'SELECT * FROM custom_exercises ORDER BY name ASC',
     );
-    return [...getAllExercises(), ...customRows.map(toExercise)].sort((left, right) =>
+    const merged = await this.db.getAll<{ source_id: string }>('SELECT source_id FROM exercise_merges');
+    const hiddenIds = new Set(merged.map(row => row.source_id));
+    return [...getAllExercises(), ...customRows.map(toExercise)].filter(exercise => !hiddenIds.has(exercise.id)).sort((left, right) =>
       left.name.localeCompare(right.name),
     );
   }
 
+  async resolveId(id: string): Promise<string> {
+    const merge = await this.db.getFirst<{ target_id: string }>(
+      'SELECT target_id FROM exercise_merges WHERE source_id = ?', [id],
+    );
+    return merge?.target_id ?? id;
+  }
+
   async getById(id: string): Promise<Exercise | null> {
-    const exercise = (await this.list()).find(candidate => candidate.id === id);
+    const canonicalId = await this.resolveId(id);
+    const exercise = (await this.list()).find(candidate => candidate.id === canonicalId);
     return exercise ?? null;
   }
 
@@ -63,7 +73,12 @@ export class ExerciseCatalogRepository {
         normalize(candidate.name) === query ||
         candidate.aliases?.some(alias => normalize(alias) === query),
     );
-    return exercise ?? null;
+    if (exercise) return exercise;
+    const aliases = await this.db.getAll<{ source_name: string; target_id: string }>(
+      'SELECT source_name, target_id FROM exercise_merges',
+    );
+    const merged = aliases.find(alias => normalize(alias.source_name) === query);
+    return merged ? this.getById(merged.target_id) : null;
   }
 
   async create(input: CustomExerciseInput): Promise<Exercise> {
@@ -189,6 +204,9 @@ export class ExerciseCatalogRepository {
   }
 
   async delete(id: string): Promise<void> {
+    if (await this.db.getFirst('SELECT source_id FROM exercise_merges WHERE target_id = ? LIMIT 1', [id])) {
+      throw new AppError('This exercise is the target of a merge', 'exercise.mergeTargetInUse');
+    }
     const customExercise = await this.db.getFirst<CustomExerciseRow>(
       'SELECT * FROM custom_exercises WHERE id = ?',
       [id],
