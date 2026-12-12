@@ -22,10 +22,14 @@ export const HistoryPage = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
   const [menuSession, setMenuSession] = useState<WorkoutSession | null>(null);
+  const [scope, setScope] = useState<'all' | 'active'>('all');
 
   const load = useCallback(async () => {
-    setSessions(await new WorkoutRepository(db).listFinishedSessionsForActivePlan());
-  }, [db]);
+    const repository = new WorkoutRepository(db);
+    setSessions(scope === 'all'
+      ? await repository.listFinishedSessionsAcrossPlans()
+      : await repository.listFinishedSessionsForActivePlan(10000));
+  }, [db, scope]);
 
   useFocusEffect(
     useCallback(() => {
@@ -69,7 +73,16 @@ export const HistoryPage = () => {
   };
 
   return (
-    <Screen title="История" eyebrow="Журнал" subtitle="Завершённые тренировки активной программы.">
+    <Screen title="История" eyebrow="Журнал" subtitle="Завершённые тренировки.">
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {([['all', 'Все программы'], ['active', 'Текущая']] as const).map(([value, label]) => (
+          <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: scope === value }}
+            onPress={() => setScope(value)}
+            style={{ backgroundColor: scope === value ? colors.primary : colors.secondarySurface, borderRadius: 12, padding: 12, flex: 1, alignItems: 'center' }}>
+            <Text style={{ color: scope === value ? colors.primaryText : colors.secondaryText, fontWeight: '800' }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
       {sessions.length === 0 ? <EmptyState text="После первой тренировки здесь появится история." /> : null}
       {sessions.length > 0 ? <Text style={{ color: colors.text, fontSize: 17, fontWeight: '800' }}>Тренировки · {sessions.length}</Text> : null}
       {sessions.map(session => (
@@ -101,7 +114,7 @@ export const HistoryPage = () => {
           <StatusBadge label={session.status === 'completed' ? 'Завершена' : session.status} tone={session.status === 'completed' ? 'success' : 'neutral'} />
         </Card>
       ))}
-      {sessions.length > 0 ? <Button onPress={confirmClearHistory} variant="danger">Очистить историю</Button> : null}
+      {scope === 'active' && sessions.length > 0 ? <Button onPress={confirmClearHistory} variant="danger">Очистить историю текущей программы</Button> : null}
       <Modal animationType="fade" transparent visible={menuSession !== null}>
         <Pressable
           onPress={() => setMenuSession(null)}

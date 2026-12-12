@@ -367,6 +367,9 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
       const rows = await new AnalyticsRepository(db).getExerciseHistoryAcrossPlans({
         exerciseId: exercise.exerciseId,
         name: exercise.nameSnapshot,
+        metricType: exercise.metricType,
+        measurementType: exercise.measurementType,
+        weightMode: exercise.weightMode,
       });
       setInfoHistory(rows);
     } finally {

@@ -21,6 +21,7 @@ export const AnalyticsPage = () => {
   const [history, setHistory] = useState<ExerciseHistoryRow[]>([]);
   const [query, setQuery] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [scope, setScope] = useState<'all' | 'active'>('all');
   const selected =
     exercises.find(exercise => getExerciseKey(exercise) === selectedKey) ?? null;
 
@@ -60,16 +61,20 @@ export const AnalyticsPage = () => {
 
   const load = useCallback(async () => {
     const repository = new AnalyticsRepository(db);
-    const nextExercises = await repository.listExercises();
+    const nextExercises = await repository.listExercises(scope);
+    const preferredExercises = scope === 'all' ? await repository.listExercises('active') : nextExercises;
     const nextSelected =
       nextExercises.find(exercise => getExerciseKey(exercise) === selectedKey) ??
+      preferredExercises.find(exercise => exercise.metricType !== 'duration') ??
       nextExercises.find(exercise => exercise.metricType !== 'duration') ??
       nextExercises[0] ??
       null;
     setExercises(nextExercises);
     setSelectedKey(getExerciseKey(nextSelected));
-    setHistory(nextSelected ? await repository.getExerciseHistory(nextSelected) : []);
-  }, [db, selectedKey]);
+    setHistory(nextSelected ? await (scope === 'all'
+      ? repository.getExerciseHistoryAcrossPlans(nextSelected)
+      : repository.getExerciseHistory(nextSelected)) : []);
+  }, [db, selectedKey, scope]);
 
   useFocusEffect(
     useCallback(() => {
@@ -79,13 +84,25 @@ export const AnalyticsPage = () => {
 
   const chooseExercise = async (exercise: AnalyticsExercise) => {
     setSelectedKey(getExerciseKey(exercise));
-    setHistory(await new AnalyticsRepository(db).getExerciseHistory(exercise));
+    const repository = new AnalyticsRepository(db);
+    setHistory(await (scope === 'all'
+      ? repository.getExerciseHistoryAcrossPlans(exercise)
+      : repository.getExerciseHistory(exercise)));
     setPickerOpen(false);
     setQuery('');
   };
 
   return (
     <Screen title="Прогресс" eyebrow="Динамика" subtitle="Результаты по упражнениям.">
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {([['all', 'Все программы'], ['active', 'Текущая']] as const).map(([value, label]) => (
+          <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: scope === value }}
+            onPress={() => setScope(value)}
+            style={{ backgroundColor: scope === value ? colors.primary : colors.secondarySurface, borderRadius: 12, padding: 12, flex: 1, alignItems: 'center' }}>
+            <Text style={{ color: scope === value ? colors.primaryText : colors.secondaryText, fontWeight: '800' }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
       <Card>
         <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>{selected?.name ?? 'Выбери упражнение'}</Text>
         <Pressable accessibilityRole="button" onPress={() => setPickerOpen(current => !current)}><Text style={{ color: colors.primary, fontWeight: '800' }}>Сменить упражнение ▾</Text></Pressable>
@@ -190,4 +207,4 @@ export const AnalyticsPage = () => {
 };
 
 const getExerciseKey = (exercise: AnalyticsExercise | null): string | null =>
-  exercise ? exercise.exerciseId ?? `name:${exercise.name}` : null;
+  exercise ? `${exercise.exerciseId ?? `name:${exercise.name}`}:${exercise.metricType ?? 'reps'}:${exercise.measurementType ?? 'weight_reps'}:${exercise.weightMode ?? ''}` : null;

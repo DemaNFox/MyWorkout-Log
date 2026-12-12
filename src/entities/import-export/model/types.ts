@@ -53,6 +53,7 @@ export interface FullBackupPayload {
     | 'defaultRestSec'
     | 'dateFormat'
     | 'themeMode'
+    | 'themeAccent'
     | 'timerAlert'
     | 'timerSoundUri'
     | 'timerSoundTitle'

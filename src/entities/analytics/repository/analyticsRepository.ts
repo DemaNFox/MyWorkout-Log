@@ -24,31 +24,34 @@ type ActivePlanRow = {
 export class AnalyticsRepository {
   constructor(private readonly db: Database) {}
 
-  async listExercises(): Promise<AnalyticsExercise[]> {
-    const activePlanId = await this.getActivePlanId();
-    if (!activePlanId) {
+  async listExercises(scope: 'active' | 'all' = 'active'): Promise<AnalyticsExercise[]> {
+    const activePlanId = scope === 'active' ? await this.getActivePlanId() : null;
+    if (scope === 'active' && !activePlanId) {
       return [];
     }
 
-    const rows = await this.db.getAll<{ exercise_id: string | null; name_snapshot: string; metric_type: AnalyticsExercise['metricType'] | null }>(
-      `SELECT we.exercise_id, MAX(we.name_snapshot) AS name_snapshot, MAX(we.metric_type) AS metric_type
+    const rows = await this.db.getAll<{ exercise_id: string | null; name_snapshot: string; metric_type: AnalyticsExercise['metricType'] | null; measurement_type: AnalyticsExercise['measurementType'] | null; weight_mode: AnalyticsExercise['weightMode'] }>(
+      `SELECT we.exercise_id, MAX(we.name_snapshot) AS name_snapshot, we.metric_type, we.measurement_type, we.weight_mode
        FROM workout_exercises we
        JOIN workout_sessions ws ON ws.id = we.workout_session_id
        JOIN workout_sets wset ON wset.workout_exercise_id = we.id
        WHERE wset.completed = 1
-         AND ws.source_plan_id = ?
+         AND ws.status = 'completed'
+         ${scope === 'active' ? 'AND ws.source_plan_id = ?' : ''}
          AND (
            we.source_planned_exercise_id IS NULL
            OR EXISTS (SELECT 1 FROM planned_exercises pe WHERE pe.id = we.source_planned_exercise_id)
          )
-       GROUP BY COALESCE(we.exercise_id, we.name_snapshot)
+       GROUP BY COALESCE(we.exercise_id, we.name_snapshot), we.metric_type, we.measurement_type, we.weight_mode
        ORDER BY name_snapshot ASC`,
-      [activePlanId],
+      scope === 'active' ? [activePlanId] : [],
     );
     return rows.map(row => ({
       exerciseId: row.exercise_id,
       name: (row.exercise_id ? getExerciseById(row.exercise_id)?.name : undefined) ?? row.name_snapshot,
       ...(row.metric_type ? { metricType: row.metric_type } : {}),
+      ...(row.measurement_type ? { measurementType: row.measurement_type } : {}),
+      weightMode: row.weight_mode ?? null,
     }));
   }
 
@@ -70,6 +73,17 @@ export class AnalyticsRepository {
     planId: string | null,
   ): Promise<ExerciseHistoryRow[]> {
 
+    const compatibility = [
+      exercise.metricType ? 'AND we.metric_type = ?' : '',
+      exercise.measurementType ? 'AND we.measurement_type = ?' : '',
+      exercise.measurementType === 'weight_reps' ? 'AND we.weight_mode IS ?' : '',
+    ].filter(Boolean).join('\n         ');
+    const params = [exercise.exerciseId, exercise.exerciseId, exercise.name,
+      ...(exercise.metricType ? [exercise.metricType] : []),
+      ...(exercise.measurementType ? [exercise.measurementType] : []),
+      ...(exercise.measurementType === 'weight_reps' ? [exercise.weightMode ?? null] : []),
+      ...(planId ? [planId] : []),
+    ];
     const rows = await this.db.getAll<HistorySqlRow>(
       `SELECT
          ws.id as workoutSessionId,
@@ -82,11 +96,11 @@ export class AnalyticsRepository {
        JOIN workout_sets wset ON wset.workout_exercise_id = we.id
        WHERE ((? IS NOT NULL AND we.exercise_id = ?) OR (we.exercise_id IS NULL AND we.name_snapshot = ?))
          AND wset.completed = 1
+         AND ws.status = 'completed'
+         ${compatibility}
          ${planId ? 'AND ws.source_plan_id = ?' : ''}
        ORDER BY ws.started_at ASC, wset.set_index ASC`,
-      planId
-        ? [exercise.exerciseId, exercise.exerciseId, exercise.name, planId]
-        : [exercise.exerciseId, exercise.exerciseId, exercise.name],
+      params,
     );
     const grouped = new Map<string, { date: string; sets: Array<{ actualWeight: number; actualReps: number }> }>();
     rows.forEach(row => {

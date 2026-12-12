@@ -9,6 +9,7 @@ type SettingsRow = {
   default_rest_sec: number;
   date_format: string | null;
   theme_mode?: UserSettings['themeMode'];
+  theme_accent?: UserSettings['themeAccent'];
   timer_alert?: UserSettings['timerAlert'];
   timer_sound_uri?: string | null;
   timer_sound_title?: string | null;
@@ -26,6 +27,7 @@ const toSettings = (row: SettingsRow): UserSettings => ({
   defaultRestSec: row.default_rest_sec,
   dateFormat: row.date_format,
   themeMode: row.theme_mode ?? 'light',
+  themeAccent: row.theme_accent ?? 'green',
   timerAlert: row.timer_alert ?? 'vibrate',
   timerSoundUri: row.timer_sound_uri ?? null,
   timerSoundTitle: row.timer_sound_title ?? null,
@@ -52,6 +54,7 @@ export class SettingsRepository {
       defaultRestSec: 90,
       dateFormat: 'dd.MM.yyyy',
       themeMode: 'light',
+      themeAccent: 'green',
       timerAlert: 'vibrate',
       timerSoundUri: null,
       timerSoundTitle: null,
@@ -64,14 +67,15 @@ export class SettingsRepository {
     };
     await this.db.execute(
       `INSERT INTO settings
-       (id, weight_unit, default_rest_sec, date_format, theme_mode, timer_alert, timer_sound_uri, timer_sound_title, timer_sound_volume, rest_preset_1_sec, rest_preset_2_sec, rest_preset_3_sec, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, weight_unit, default_rest_sec, date_format, theme_mode, theme_accent, timer_alert, timer_sound_uri, timer_sound_title, timer_sound_volume, rest_preset_1_sec, rest_preset_2_sec, rest_preset_3_sec, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         settings.id,
         settings.weightUnit,
         settings.defaultRestSec,
         settings.dateFormat,
         settings.themeMode,
+        settings.themeAccent,
         settings.timerAlert,
         settings.timerSoundUri,
         settings.timerSoundTitle,
@@ -93,6 +97,7 @@ export class SettingsRepository {
       | 'defaultRestSec'
       | 'dateFormat'
       | 'themeMode'
+      | 'themeAccent'
       | 'timerAlert'
       | 'timerSoundUri'
       | 'timerSoundTitle'
@@ -105,13 +110,14 @@ export class SettingsRepository {
     await this.get();
     await this.db.execute(
       `UPDATE settings
-       SET weight_unit = ?, default_rest_sec = ?, date_format = ?, theme_mode = ?, timer_alert = ?, timer_sound_uri = ?, timer_sound_title = ?, timer_sound_volume = ?, rest_preset_1_sec = ?, rest_preset_2_sec = ?, rest_preset_3_sec = ?, updated_at = ?
+       SET weight_unit = ?, default_rest_sec = ?, date_format = ?, theme_mode = ?, theme_accent = ?, timer_alert = ?, timer_sound_uri = ?, timer_sound_title = ?, timer_sound_volume = ?, rest_preset_1_sec = ?, rest_preset_2_sec = ?, rest_preset_3_sec = ?, updated_at = ?
        WHERE id = ?`,
       [
         input.weightUnit,
         input.defaultRestSec,
         input.dateFormat,
         input.themeMode,
+        input.themeAccent,
         input.timerAlert,
         input.timerSoundUri,
         input.timerSoundTitle,

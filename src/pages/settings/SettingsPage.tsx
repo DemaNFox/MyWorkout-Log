@@ -5,8 +5,8 @@ import * as FileSystem from 'expo-file-system';
 import Slider from '@react-native-community/slider';
 
 import { useDatabase } from '@app/providers/DatabaseProvider';
-import type { ThemeMode } from '@shared/ui/theme';
-import { useThemeColors, useThemeMode } from '@shared/ui/theme';
+import type { ThemeAccent, ThemeMode } from '@shared/ui/theme';
+import { getThemeColors, useThemeColors, useThemeMode } from '@shared/ui/theme';
 import { ExportService } from '@features/export-data/model/exportService';
 import { shareJsonExportFile } from '@features/export-data/model/shareJsonExportFile';
 import { ImportService } from '@features/import-data/model/importService';
@@ -32,6 +32,12 @@ type OperationFeedback = {
   message: string;
 };
 const timerAlertModes = ['sound-vibrate', 'sound', 'vibrate', 'silent'] as const;
+const accentOptions: Array<{ id: ThemeAccent; label: string }> = [
+  { id: 'green', label: 'Зелёный' },
+  { id: 'blue', label: 'Синий' },
+  { id: 'violet', label: 'Фиолетовый' },
+  { id: 'amber', label: 'Янтарный' },
+];
 
 export const SettingsPage = () => {
   const db = useDatabase();
@@ -42,6 +48,7 @@ export const SettingsPage = () => {
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
   const [exportPickerVisible, setExportPickerVisible] = useState(false);
   const [exportPickerMode, setExportPickerMode] = useState<ExportPickerMode>('history');
+  const [includeAllExercises, setIncludeAllExercises] = useState(false);
   const [timerAlertPickerVisible, setTimerAlertPickerVisible] = useState(false);
   const [restPresetFields, setRestPresetFields] = useState(['60', '90', '120']);
   const [importText, setImportText] = useState('');
@@ -71,6 +78,7 @@ export const SettingsPage = () => {
         UserSettings,
         | 'defaultRestSec'
         | 'themeMode'
+        | 'themeAccent'
         | 'timerAlert'
         | 'timerSoundUri'
         | 'timerSoundTitle'
@@ -84,11 +92,12 @@ export const SettingsPage = () => {
     const repository = new SettingsRepository(db);
     const current = await repository.get();
     const next = { ...current, ...patch };
-    await repository.update(next);
-    setSettings(next);
-    if (patch.themeMode) {
-      await theme.setMode(patch.themeMode);
+    if (patch.themeMode || patch.themeAccent) {
+      await theme.setAppearance(next.themeMode, next.themeAccent);
+    } else {
+      await repository.update(next);
     }
+    setSettings(next);
   };
 
   const chooseTimerSound = async () => {
@@ -164,7 +173,7 @@ export const SettingsPage = () => {
       message: 'Preparing the JSON file…',
     });
     try {
-      const exported = await new ExportService(db).exportPrograms(planIds);
+      const exported = await new ExportService(db).exportPrograms(planIds, includeAllExercises);
       const file = await shareExport({
         contents: JSON.stringify(exported, null, 2),
         fileNamePrefix: 'workout-logger-programs',
@@ -304,7 +313,7 @@ export const SettingsPage = () => {
   const themeButtons = (['light', 'dark'] as const).map((mode: ThemeMode) => (
     <View key={mode} style={{ flex: 1 }}>
       <Button onPress={() => void updateSettings({ themeMode: mode })} variant={settings?.themeMode === mode ? 'primary' : 'secondary'}>
-        {mode === 'light' ? 'Light' : 'Dark'}
+        {mode === 'light' ? 'Светлая' : 'Тёмная'}
       </Button>
     </View>
   ));
@@ -382,10 +391,29 @@ export const SettingsPage = () => {
       </Card>
       </> : null}
 
-      <Pressable accessibilityRole="button" onPress={() => setExpandedSection(current => current === 'appearance' ? null : 'appearance')}><Card><Text style={{ color: colors.text, fontSize: 17, fontWeight: '800' }}>Внешний вид  {expandedSection === 'appearance' ? '⌃' : '⌄'}</Text><Text style={{ color: colors.muted }}>Тема: {settings?.themeMode === 'dark' ? 'тёмная' : 'светлая'}</Text></Card></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => setExpandedSection(current => current === 'appearance' ? null : 'appearance')}><Card><Text style={{ color: colors.text, fontSize: 17, fontWeight: '800' }}>Внешний вид  {expandedSection === 'appearance' ? '⌃' : '⌄'}</Text><Text style={{ color: colors.muted }}>Тема: {settings?.themeMode === 'dark' ? 'тёмная' : 'светлая'} · {accentOptions.find(option => option.id === settings?.themeAccent)?.label.toLowerCase() ?? 'зелёный'}</Text></Card></Pressable>
       {expandedSection === 'appearance' ? <Card>
         <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Тема</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>{themeButtons}</View>
+        <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Акцентный цвет</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {accentOptions.map(option => {
+            const selected = (settings?.themeAccent ?? 'green') === option.id;
+            return <Pressable
+              key={option.id}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              onPress={() => void updateSettings({ themeAccent: option.id })}
+              style={({ pressed }) => ({
+                alignItems: 'center', borderColor: selected ? colors.primary : colors.border,
+                borderRadius: 12, borderWidth: 2, flexDirection: 'row', gap: 8,
+                minHeight: 48, minWidth: '47%', opacity: pressed ? 0.8 : 1, paddingHorizontal: 12,
+              })}>
+              <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: getThemeColors(settings?.themeMode ?? 'light', option.id).primary }} />
+              <Text style={{ color: colors.text, fontWeight: selected ? '800' : '600' }}>{option.label}</Text>
+            </Pressable>;
+          })}
+        </View>
       </Card> : null}
 
       <Pressable accessibilityRole="button" onPress={() => setExpandedSection(current => current === 'data' ? null : 'data')}><Card><Text style={{ color: colors.text, fontSize: 17, fontWeight: '800' }}>Данные  {expandedSection === 'data' ? '⌃' : '⌄'}</Text><Text style={{ color: colors.muted }}>Импорт, экспорт и резервная копия</Text></Card></Pressable>
@@ -474,6 +502,17 @@ export const SettingsPage = () => {
                 );
               })}
             </View>
+            {exportPickerMode === 'programs' ? <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: includeAllExercises }}
+              onPress={() => setIncludeAllExercises(current => !current)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 }}>
+              <Text style={{ color: colors.primary, fontSize: 22 }}>{includeAllExercises ? '☑' : '□'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontWeight: '800' }}>Включить весь каталог упражнений</Text>
+                <Text style={{ color: colors.muted, fontSize: 12 }}>По умолчанию экспортируются только упражнения выбранных программ.</Text>
+              </View>
+            </Pressable> : null}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
                 <Button onPress={() => setExportPickerVisible(false)} variant="secondary">

@@ -1,5 +1,5 @@
 import type { WeightUnit } from '@shared/types/domain';
-import type { ThemeMode } from '@shared/ui/theme';
+import type { ThemeAccent, ThemeMode } from '@shared/ui/theme';
 
 export type TimerAlertMode = 'silent' | 'vibrate' | 'sound' | 'sound-vibrate';
 
@@ -9,6 +9,7 @@ export interface UserSettings {
   defaultRestSec: number;
   dateFormat: string | null;
   themeMode: ThemeMode;
+  themeAccent: ThemeAccent;
   timerAlert: TimerAlertMode;
   timerSoundUri: string | null;
   timerSoundTitle: string | null;

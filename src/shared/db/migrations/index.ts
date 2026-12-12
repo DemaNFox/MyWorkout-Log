@@ -14,6 +14,7 @@ import { exerciseDataModelMigration } from './011_exercise_data_model';
 import { customExercisesMigration } from './012_custom_exercises';
 import { exerciseCommentHistoryMigration } from './013_exercise_comment_history';
 import { progressTransferMigration } from './014_progress_transfer';
+import { themeAccentMigration } from './015_theme_accent';
 
 const migrations = [
   initialSchemaMigration,
@@ -30,6 +31,7 @@ const migrations = [
   customExercisesMigration,
   exerciseCommentHistoryMigration,
   progressTransferMigration,
+  themeAccentMigration,
 ] as const;
 
 type MigrationRow = { id: number };

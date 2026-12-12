@@ -74,8 +74,8 @@ The app stores:
 
 History and analytics are not separate storage layers. They are views/calculations over the same local SQLite records:
 
-- History lists finished workout sessions for the active plan.
-- Analytics calculates exercise progress from completed sets for the active plan.
+- History defaults to finished workout sessions from all programs; a filter shows only the active plan.
+- Progress defaults to compatible completed exercise sets across programs; a filter shows only the active plan. Exercises are matched by stable ID and compatible metric, measurement and weight mode.
 - Progress defaults to a repetition-based exercise and lets you switch between weight and repetition charts. The chart uses real workout dates on its horizontal axis; tapping a point shows that workout's date and value. Timed exercises remain selectable, but duration analytics is not yet implemented.
 - Deleting a workout from history removes it from SQLite, so analytics is recalculated without it.
 
@@ -86,13 +86,13 @@ saved change and its date.
 
 ## Workout History
 
-Open `History` to review finished workouts for the currently active plan.
+Open `History` to review finished workouts across programs or filter to the active plan.
 
 Available actions:
 
 - `Details` opens the workout log.
 - `Delete` removes that workout session, its exercises, and its sets from SQLite.
-- `Clear history` removes all finished workouts for the active plan without deleting the plan itself.
+- `Clear history` is available only under the active-plan filter and removes that plan's finished workouts without deleting the plan itself.
 
 Open/current workouts are not cleared by `Clear history`.
 
@@ -107,7 +107,7 @@ Use `Settings -> Export programs`.
 Flow:
 
 1. Tap `Export programs`.
-2. Select one or more programs with checkboxes.
+2. Select one or more programs with checkboxes. Optionally include the entire exercise catalog; otherwise only exercises used by the selected programs are included.
 3. Confirm export.
 4. Android opens the share sheet so you can save or send the JSON file.
 

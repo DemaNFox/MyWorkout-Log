@@ -160,6 +160,58 @@ describe('ImportService', () => {
     ]);
   });
 
+  it('reuses a compatible local exercise when an incoming catalog has another ID', async () => {
+    const db = new MemoryDatabase();
+    await runMigrations(db);
+    const catalog = new ExerciseCatalogRepository(db);
+    const local = await catalog.create({
+      name: 'Landmine press', equipmentType: 'barbell', primaryMuscle: 'shoulders',
+      movementType: 'vertical_press', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total',
+    });
+    const result = await new ImportService(db).importJson(JSON.stringify({
+      schemaVersion: 2, type: 'workout-programs', exportedAt: '2026-12-12T12:00:00.000Z',
+      payload: {
+        exerciseDictionary: [
+          { id: 'other-device-id', name: 'Landmine press', primaryMuscles: ['shoulders'], movementType: 'vertical_press', equipmentType: 'barbell', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total', isCustom: true },
+          { id: 'unused-band-row', name: 'Travel band row', primaryMuscles: ['back'], movementType: 'row', equipmentType: 'band', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total', isCustom: true },
+        ],
+        programs: [{ name: 'New routine', days: [{ name: 'Day', order: 1, exercises: [{ name: 'Landmine press', exerciseId: 'other-device-id', metricType: 'reps', measurementType: 'weight_reps', weightMode: 'total', targetSets: 3, targetReps: 8, targetWeight: 20, note: null, order: 1 }] }] }],
+      },
+    }));
+    const day = (await new TrainingDayRepository(db).listDays(result.importedPlanIds[0] ?? ''))[0];
+    expect((await new TrainingDayRepository(db).listExercises(day?.id ?? ''))[0]?.exerciseId).toBe(local.id);
+    expect(await catalog.getById('unused-band-row')).toMatchObject({ name: 'Travel band row' });
+    expect(await catalog.getById('other-device-id')).toBeNull();
+  });
+
+  it('rejects an incompatible same-name exercise without creating a plan', async () => {
+    const db = new MemoryDatabase();
+    await runMigrations(db);
+    await new ExerciseCatalogRepository(db).create({
+      name: 'Landmine press', equipmentType: 'barbell', primaryMuscle: 'shoulders',
+      movementType: 'vertical_press', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total',
+    });
+    await expect(new ImportService(db).importJson(JSON.stringify({
+      schemaVersion: 2, type: 'workout-programs', exportedAt: '2026-12-12T12:00:00.000Z',
+      payload: { exerciseDictionary: [{ id: 'other-device-id', name: 'Landmine press', primaryMuscles: ['shoulders'], movementType: 'row', equipmentType: 'barbell', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total', isCustom: true }], programs: [{ name: 'Conflict plan', days: [] }] },
+    }))).rejects.toMatchObject({ code: 'import.exerciseConflict' });
+    expect(await new PlanRepository(db).list()).toEqual([]);
+  });
+
+  it('rejects conflicting metadata even when an incoming ID already exists locally', async () => {
+    const db = new MemoryDatabase();
+    await runMigrations(db);
+    const local = await new ExerciseCatalogRepository(db).create({
+      name: 'Landmine press', equipmentType: 'barbell', primaryMuscle: 'shoulders',
+      movementType: 'vertical_press', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total',
+    });
+    await expect(new ImportService(db).importJson(JSON.stringify({
+      schemaVersion: 2, type: 'workout-programs', exportedAt: '2026-12-12T12:00:00.000Z',
+      payload: { exerciseDictionary: [{ id: local.id, name: 'Landmine press', primaryMuscles: ['shoulders'], movementType: 'row', equipmentType: 'barbell', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total', isCustom: true }], programs: [{ name: 'Conflict plan', days: [] }] },
+    }))).rejects.toMatchObject({ code: 'import.exerciseConflict' });
+    expect(await new PlanRepository(db).list()).toEqual([]);
+  });
+
   it('rejects an unknown exercise without metadata and rolls back the whole import', async () => {
     const db = new MemoryDatabase();
     await runMigrations(db);

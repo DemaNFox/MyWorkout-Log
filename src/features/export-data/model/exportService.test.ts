@@ -2,6 +2,7 @@ import { PlanRepository } from '@entities/plan/repository/planRepository';
 import { TrainingDayRepository } from '@entities/training-day/repository/trainingDayRepository';
 import { WorkoutRepository } from '@entities/workout/repository/workoutRepository';
 import { ExerciseCommentRepository } from '@entities/exercise-comment/repository/exerciseCommentRepository';
+import { ExerciseCatalogRepository } from '@entities/exercise/repository/exerciseCatalogRepository';
 import { runMigrations } from '@shared/db/migrations';
 import { MemoryDatabase } from '@shared/testing/memoryDatabase';
 
@@ -85,6 +86,28 @@ describe('ExportService', () => {
         days: [],
       },
     ]);
+  });
+
+  it('can include the full catalog while retaining stable IDs in a program', async () => {
+    const db = new MemoryDatabase();
+    await runMigrations(db);
+    const catalog = new ExerciseCatalogRepository(db);
+    const extra = await catalog.create({
+      name: 'Travel band row', equipmentType: 'band', primaryMuscle: 'back',
+      movementType: 'row', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total',
+    });
+    const plan = await new PlanRepository(db).create('Routine');
+    const day = await new TrainingDayRepository(db).createDay(plan.id, 'Day');
+    await new TrainingDayRepository(db).addExercise({
+      trainingDayId: day.id, name: 'Bench Press', targetSets: 3, targetReps: 8, targetWeight: 50,
+    });
+
+    const service = new ExportService(db);
+    const selectedOnly = await service.exportPrograms([plan.id]);
+    const fullCatalog = await service.exportPrograms([plan.id], true);
+    expect(selectedOnly.payload.exerciseDictionary?.some(exercise => exercise.id === extra.id)).toBe(false);
+    expect(fullCatalog.payload.exerciseDictionary?.some(exercise => exercise.id === extra.id)).toBe(true);
+    expect(fullCatalog.payload.programs[0]?.days[0]?.exercises[0]?.exerciseId).toBe('barbell-bench-press');
   });
 
   it('exports selected program history with sessions and exercise progress', async () => {

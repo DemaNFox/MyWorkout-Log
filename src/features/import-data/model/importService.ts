@@ -13,6 +13,12 @@ export interface ImportResult {
   importedCommentCount?: number;
 }
 
+const hasCompatibleIdentity = (local: Exercise, incoming: Exercise): boolean =>
+  local.equipmentType === incoming.equipmentType &&
+  local.movementType === incoming.movementType &&
+  local.defaultMeasurementType === incoming.defaultMeasurementType &&
+  (local.defaultWeightMode ?? null) === (incoming.defaultWeightMode ?? null);
+
 export class ImportService {
   constructor(private readonly db: Database) {}
 
@@ -75,7 +81,7 @@ export class ImportService {
     const importedPlanIds: string[] = [];
 
     await this.db.transaction(async () => {
-      await this.prepareExerciseCatalog(payloads, exerciseDictionary);
+      const resolvedExerciseIds = await this.prepareExerciseCatalog(payloads, exerciseDictionary);
       for (const payload of payloads) {
         const plan = await plans.create(payload.name);
         importedPlanIds.push(plan.id);
@@ -87,7 +93,9 @@ export class ImportService {
             await days.addExercise({
               trainingDayId: day.id,
               name: exercise.name,
-              exerciseId: exercise.exerciseId ?? null,
+              exerciseId: exercise.exerciseId
+                ? resolvedExerciseIds.get(exercise.exerciseId) ?? exercise.exerciseId
+                : null,
               metricType: exercise.metricType ?? 'reps',
               ...(exercise.measurementType
                 ? { measurementType: exercise.measurementType }
@@ -110,33 +118,57 @@ export class ImportService {
   private async prepareExerciseCatalog(
     payloads: WorkoutPlanPayload[],
     exerciseDictionary: Exercise[],
-  ): Promise<void> {
+  ): Promise<Map<string, string>> {
     const catalog = new ExerciseCatalogRepository(this.db);
+    const resolvedIds = new Map<string, string>();
     const exercises = payloads.flatMap(program =>
       program.days.flatMap(day => day.exercises),
     );
 
-    for (const plannedExercise of exercises) {
-      const existing = plannedExercise.exerciseId
-        ? await catalog.getById(plannedExercise.exerciseId)
-        : await catalog.findByName(plannedExercise.name);
-      if (existing) {
+    for (const metadata of exerciseDictionary) {
+      const byId = await catalog.getById(metadata.id);
+      if (byId) {
+        if (!hasCompatibleIdentity(byId, metadata)) {
+          throw new AppError(`Exercise “${metadata.name}” conflicts with the local catalog`, 'import.exerciseConflict');
+        }
         continue;
       }
-
-      const metadata = exerciseDictionary.find(candidate =>
-        plannedExercise.exerciseId
-          ? candidate.id === plannedExercise.exerciseId
-          : candidate.name.trim().toLocaleLowerCase() ===
-            plannedExercise.name.trim().toLocaleLowerCase(),
-      );
-      if (!metadata) {
-        throw new AppError(
-          `Exercise “${plannedExercise.name}” is missing from the exercise dictionary`,
-          'import.exerciseMissingMetadata',
-        );
+      const byName = await catalog.findByName(metadata.name);
+      if (byName) {
+        if (!hasCompatibleIdentity(byName, metadata)) {
+          throw new AppError(`Exercise “${metadata.name}” conflicts with the local catalog`, 'import.exerciseConflict');
+        }
+        resolvedIds.set(metadata.id, byName.id);
+      } else {
+        await catalog.importAsCustom({ ...metadata, isCustom: true });
       }
-      await catalog.importAsCustom({ ...metadata, isCustom: true });
     }
+
+    for (const plannedExercise of exercises) {
+      const originalId = plannedExercise.exerciseId;
+      const resolvedId = originalId ? resolvedIds.get(originalId) ?? originalId : null;
+      if (resolvedId && await catalog.getById(resolvedId)) {
+        continue;
+      }
+      const byName = await catalog.findByName(plannedExercise.name);
+      if (byName && (!plannedExercise.measurementType || plannedExercise.measurementType === byName.defaultMeasurementType) &&
+          (!plannedExercise.weightMode || plannedExercise.weightMode === byName.defaultWeightMode)) {
+        if (originalId) resolvedIds.set(originalId, byName.id);
+        continue;
+      }
+      if (!originalId) {
+        const metadata = exerciseDictionary.find(candidate =>
+          candidate.name.trim().toLocaleLowerCase() === plannedExercise.name.trim().toLocaleLowerCase(),
+        );
+        if (metadata && await catalog.getById(resolvedIds.get(metadata.id) ?? metadata.id)) {
+          continue;
+        }
+      }
+      throw new AppError(
+        `Exercise “${plannedExercise.name}” is missing from the exercise dictionary`,
+        'import.exerciseMissingMetadata',
+      );
+    }
+    return resolvedIds;
   }
 }

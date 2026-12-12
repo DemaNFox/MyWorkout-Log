@@ -1,10 +1,12 @@
 import type { TrendDirection } from '@shared/types/domain';
-import type { ExerciseMetricType } from '@shared/types/domain';
+import type { ExerciseMetricType, MeasurementType, WeightMode } from '@shared/types/domain';
 
 export interface AnalyticsExercise {
   exerciseId: string | null;
   name: string;
   metricType?: ExerciseMetricType;
+  measurementType?: MeasurementType;
+  weightMode?: WeightMode | null;
 }
 
 export interface ExerciseHistoryRow {

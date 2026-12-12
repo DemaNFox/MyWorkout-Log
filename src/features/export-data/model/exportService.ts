@@ -35,7 +35,7 @@ export class ExportService {
     };
   }
 
-  async exportPrograms(planIds: string[]): Promise<WorkoutProgramsExport> {
+  async exportPrograms(planIds: string[], includeAllExercises = false): Promise<WorkoutProgramsExport> {
     if (planIds.length === 0) {
       throw new AppError('Select at least one program', 'export.noProgramsSelected');
     }
@@ -49,7 +49,7 @@ export class ExportService {
       ),
     );
     const exerciseDictionary = (await new ExerciseCatalogRepository(this.db).list()).filter(
-      exercise => exerciseIds.has(exercise.id),
+      exercise => includeAllExercises || exerciseIds.has(exercise.id),
     );
 
     return {
@@ -126,6 +126,7 @@ export class ExportService {
           defaultRestSec: settings.defaultRestSec,
           dateFormat: settings.dateFormat,
           themeMode: settings.themeMode,
+          themeAccent: settings.themeAccent,
           timerAlert: settings.timerAlert,
           timerSoundUri: settings.timerSoundUri,
           timerSoundTitle: settings.timerSoundTitle,

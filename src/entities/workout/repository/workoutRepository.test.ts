@@ -6,6 +6,23 @@ import { MemoryDatabase } from '@shared/testing/memoryDatabase';
 import { WorkoutRepository } from './workoutRepository';
 
 describe('WorkoutRepository', () => {
+  it('lists completed workouts from older and active programs together', async () => {
+    const db = new MemoryDatabase();
+    await runMigrations(db);
+    const plans = new PlanRepository(db);
+    const workouts = new WorkoutRepository(db);
+    const oldPlan = await plans.create('Old routine');
+    const newPlan = await plans.create('New routine');
+    const oldSession = await workouts.createSession({ sourcePlanId: oldPlan.id, sourceTrainingDayId: null, planNameSnapshot: oldPlan.name, trainingDayNameSnapshot: 'Day A' });
+    const newSession = await workouts.createSession({ sourcePlanId: newPlan.id, sourceTrainingDayId: null, planNameSnapshot: newPlan.name, trainingDayNameSnapshot: 'Day B' });
+    await workouts.finishSession(oldSession.id, 'completed');
+    await workouts.finishSession(newSession.id, 'completed');
+
+    expect((await workouts.listFinishedSessionsAcrossPlans()).map(session => session.id)).toEqual(
+      expect.arrayContaining([oldSession.id, newSession.id]),
+    );
+  });
+
   it('stores exercise timer state separately from rest and saves the note for future workouts', async () => {
     const db = new MemoryDatabase();
     await runMigrations(db);

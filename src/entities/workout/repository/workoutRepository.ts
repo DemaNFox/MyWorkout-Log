@@ -630,6 +630,14 @@ export class WorkoutRepository {
     return sessions.filter(session => session.finishedAt);
   }
 
+  async listFinishedSessionsAcrossPlans(): Promise<WorkoutSession[]> {
+    const rows = await this.db.getAll<SessionRow>(
+      'SELECT * FROM workout_sessions WHERE status = ? ORDER BY started_at DESC',
+      ['completed'],
+    );
+    return rows.map(toSession).filter(session => session.finishedAt);
+  }
+
   async deleteSession(id: string): Promise<void> {
     await this.db.transaction(async () => {
       await this.deleteSessionRows(id);
