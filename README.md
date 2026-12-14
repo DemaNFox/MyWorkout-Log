@@ -2,7 +2,7 @@
 
 **Журнал тренировок для Android.** Составляйте программу, записывайте подходы во время занятия и следите за прогрессом. Данные хранятся на телефоне; для работы не нужен аккаунт или интернет.
 
-[**Скачать APK — версия 1.7.1**](https://github.com/DemaNFox/MyWorkout-Log/releases/latest) · [Все релизы](https://github.com/DemaNFox/MyWorkout-Log/releases)
+[**Скачать APK — версия 1.7.3**](https://github.com/DemaNFox/MyWorkout-Log/releases/latest) · [Все релизы](https://github.com/DemaNFox/MyWorkout-Log/releases)
 
 > APK устанавливается вручную на Android. При обновлении поверх предыдущей версии, подписанной тем же ключом, локальные данные сохраняются. На другой телефон история автоматически не переносится.
 
