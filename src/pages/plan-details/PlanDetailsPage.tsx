@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Alert, Modal, Pressable, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { MaterialIcons } from '@expo/vector-icons';
 
@@ -68,9 +69,9 @@ export const PlanDetailsPage = ({ route, navigation }: Props) => {
     setCatalogExercises(await new ExerciseCatalogRepository(db).list());
   }, [db, route.params.planId]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     void load();
-  }, [load]);
+  }, [load]));
 
   const addDay = async () => {
     try {
@@ -237,6 +238,10 @@ export const PlanDetailsPage = ({ route, navigation }: Props) => {
             </View>
           ))}
           {addingExerciseDayId === day.id ? <View style={{ gap: 8 }}>
+            <Button onPress={() => navigation.navigate('Exercises')} variant="secondary">
+              + Создать упражнение в личном каталоге
+            </Button>
+            {catalogExercises.length === 0 ? <EmptyState text="Создайте упражнение, затем вернитесь сюда и добавьте его в день." /> : null}
             <TextField label="Exercise" onChangeText={setExerciseName} value={exerciseName} />
             {exerciseName.trim() && !findCatalogExercise(catalogExercises, exerciseName) ? (
               <View style={{ gap: 6 }}>

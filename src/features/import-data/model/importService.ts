@@ -43,7 +43,8 @@ export class ImportService {
         );
         const comments = await Promise.all(envelope.payload.comments.map(async comment => ({
           ...comment,
-          exerciseId: await catalog.resolveId(comment.exerciseId),
+          exerciseId: (await catalog.ensureLegacyBuiltIn(comment.exerciseId))?.id ??
+            await catalog.resolveId(comment.exerciseId),
         })));
         importedCommentCount = await new ExerciseCommentRepository(this.db).import(
           comments,
@@ -63,7 +64,7 @@ export class ImportService {
   ): Promise<void> {
     const catalog = new ExerciseCatalogRepository(this.db);
     for (const exerciseId of new Set(exerciseIds)) {
-      if (await catalog.getById(exerciseId)) {
+      if (await catalog.getById(exerciseId) || await catalog.ensureLegacyBuiltIn(exerciseId)) {
         continue;
       }
       const metadata = exerciseDictionary.find(exercise => exercise.id === exerciseId);
@@ -96,7 +97,8 @@ export class ImportService {
           const day = await days.createDay(plan.id, dayPayload.name);
           const sortedExercises = [...dayPayload.exercises].sort((left, right) => left.order - right.order);
           for (const exercise of sortedExercises) {
-            const byName = exercise.exerciseId ? null : await catalog.findByName(exercise.name);
+            const byName = exercise.exerciseId ? null :
+              await catalog.findByName(exercise.name) ?? await catalog.ensureLegacyBuiltIn(exercise.name);
             const nameMatch = byName &&
               (!exercise.measurementType || exercise.measurementType === byName.defaultMeasurementType) &&
               (!exercise.weightMode || exercise.weightMode === byName.defaultWeightMode)
@@ -142,6 +144,14 @@ export class ImportService {
         resolvedIds.set(metadata.id, canonicalId);
         continue;
       }
+      const legacy = await catalog.ensureLegacyBuiltIn(metadata.id);
+      if (legacy) {
+        if (!hasCompatibleIdentity(legacy, metadata)) {
+          throw new AppError(`Exercise “${metadata.name}” conflicts with the local catalog`, 'import.exerciseConflict');
+        }
+        resolvedIds.set(metadata.id, legacy.id);
+        continue;
+      }
       const byId = await catalog.getById(metadata.id);
       if (byId) {
         if (!hasCompatibleIdentity(byId, metadata)) {
@@ -167,7 +177,8 @@ export class ImportService {
         if (originalId && resolvedId !== originalId) resolvedIds.set(originalId, resolvedId);
         continue;
       }
-      const byName = await catalog.findByName(plannedExercise.name);
+      const byName = await catalog.findByName(plannedExercise.name) ??
+        await catalog.ensureLegacyBuiltIn(originalId ?? plannedExercise.name);
       if (byName && (!plannedExercise.measurementType || plannedExercise.measurementType === byName.defaultMeasurementType) &&
           (!plannedExercise.weightMode || plannedExercise.weightMode === byName.defaultWeightMode)) {
         if (originalId) resolvedIds.set(originalId, byName.id);

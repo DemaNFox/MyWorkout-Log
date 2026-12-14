@@ -2,6 +2,7 @@ import { PlanRepository } from '@entities/plan/repository/planRepository';
 import { TrainingDayRepository } from '@entities/training-day/repository/trainingDayRepository';
 import { runMigrations } from '@shared/db/migrations';
 import { MemoryDatabase } from '@shared/testing/memoryDatabase';
+import { userOwnedExercisesMigration } from '@shared/db/migrations/017_user_owned_exercises';
 
 import { ExerciseCatalogRepository } from './exerciseCatalogRepository';
 
@@ -74,12 +75,40 @@ describe('ExerciseCatalogRepository', () => {
     await expect(repository.getById(custom.id)).resolves.toBeNull();
   });
 
-  it('protects the built-in exercise catalog from deletion', async () => {
+  it('keeps an exercise that is referenced only by completed history', async () => {
     const db = new MemoryDatabase();
     await runMigrations(db);
+    const catalog = new ExerciseCatalogRepository(db);
+    const custom = await catalog.create(customExercise);
+    await db.execute('INSERT INTO workout_exercises (id, exercise_id) VALUES (?, ?)', ['old-entry', custom.id]);
+    await expect(catalog.delete(custom.id)).rejects.toMatchObject({ code: 'exercise.inUse' });
+  });
 
-    await expect(
-      new ExerciseCatalogRepository(db).delete('barbell-bench-press'),
-    ).rejects.toMatchObject({ code: 'exercise.builtInProtected' });
+  it('starts with an empty user-owned catalog', async () => {
+    const db = new MemoryDatabase();
+    await runMigrations(db);
+    expect(await new ExerciseCatalogRepository(db).list()).toEqual([]);
+  });
+
+  it('promotes only referenced legacy exercises to editable records with stable IDs', async () => {
+    const db = new MemoryDatabase();
+    await runMigrations(db);
+    const plan = await new PlanRepository(db).create('Program');
+    const day = await new TrainingDayRepository(db).createDay(plan.id, 'Push');
+    await new TrainingDayRepository(db).addExercise({
+      trainingDayId: day.id, name: 'Bench Press', exerciseId: 'barbell-bench-press',
+      targetSets: 3, targetReps: 8, targetWeight: 60,
+    });
+    await userOwnedExercisesMigration.up(db);
+    const catalog = new ExerciseCatalogRepository(db);
+    expect(await catalog.list()).toEqual([
+      expect.objectContaining({ id: 'barbell-bench-press', name: 'Жим штанги лёжа', isCustom: true }),
+    ]);
+    await catalog.update('barbell-bench-press', {
+      name: 'Мой жим штанги', equipmentType: 'barbell', primaryMuscle: 'chest',
+      movementType: 'horizontal_press', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total',
+    });
+    expect((await catalog.getById('barbell-bench-press'))?.name).toBe('Мой жим штанги');
+    await expect(catalog.delete('barbell-bench-press')).rejects.toMatchObject({ code: 'exercise.inUse' });
   });
 });

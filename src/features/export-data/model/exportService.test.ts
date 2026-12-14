@@ -12,6 +12,7 @@ describe('ExportService', () => {
   it('exports exercise comments separately with their exercise dictionary', async () => {
     const db = new MemoryDatabase();
     await runMigrations(db);
+    await new ExerciseCatalogRepository(db).ensureLegacyBuiltIn('back-squat');
     await new ExerciseCommentRepository(db).save('back-squat', 'Keep the chest up');
 
     const exported = await new ExportService(db).exportExerciseComments();
@@ -21,13 +22,14 @@ describe('ExportService', () => {
       expect.objectContaining({ exerciseId: 'back-squat', text: 'Keep the chest up' }),
     ]);
     expect(exported.payload.exerciseDictionary).toEqual([
-      expect.objectContaining({ id: 'back-squat', name: 'Back Squat' }),
+      expect.objectContaining({ id: 'back-squat', name: 'Приседания со штангой' }),
     ]);
   });
 
   it('exports selected programs as one importable JSON envelope', async () => {
     const db = new MemoryDatabase();
     await runMigrations(db);
+    await new ExerciseCatalogRepository(db).ensureLegacyBuiltIn('barbell-bench-press');
     const plans = new PlanRepository(db);
     const days = new TrainingDayRepository(db);
 
@@ -35,7 +37,7 @@ describe('ExportService', () => {
     const firstDay = await days.createDay(firstPlan.id, 'Push');
     await days.addExercise({
       trainingDayId: firstDay.id,
-      name: 'Bench Press',
+      name: 'Жим штанги лёжа',
       targetSets: 4,
       targetReps: 5,
       targetWeight: 80,
@@ -68,7 +70,7 @@ describe('ExportService', () => {
                 exerciseId: 'barbell-bench-press',
                 measurementType: 'weight_reps',
                 metricType: 'reps',
-                name: 'Bench Press',
+                name: 'Жим штанги лёжа',
                 targetSets: 4,
                 targetReps: 5,
                 targetWeight: 80,
@@ -92,6 +94,7 @@ describe('ExportService', () => {
     const db = new MemoryDatabase();
     await runMigrations(db);
     const catalog = new ExerciseCatalogRepository(db);
+    await catalog.ensureLegacyBuiltIn('barbell-bench-press');
     const extra = await catalog.create({
       name: 'Travel band row', equipmentType: 'band', primaryMuscle: 'back',
       movementType: 'row', defaultMeasurementType: 'weight_reps', defaultWeightMode: 'total',
@@ -99,7 +102,7 @@ describe('ExportService', () => {
     const plan = await new PlanRepository(db).create('Routine');
     const day = await new TrainingDayRepository(db).createDay(plan.id, 'Day');
     await new TrainingDayRepository(db).addExercise({
-      trainingDayId: day.id, name: 'Bench Press', targetSets: 3, targetReps: 8, targetWeight: 50,
+      trainingDayId: day.id, name: 'Жим штанги лёжа', targetSets: 3, targetReps: 8, targetWeight: 50,
     });
 
     const service = new ExportService(db);

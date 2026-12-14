@@ -174,7 +174,7 @@ Flow:
 
 The recommended import format is the same `workout-programs` envelope used by export. A file can contain one program or several programs.
 
-Save the following as a UTF-8 `.json` file and select it in `Settings -> Import JSON`. This example uses the built-in `back-squat` exercise, so it does not need dictionary metadata:
+Save the following as a UTF-8 `.json` file and select it in `Settings -> Import JSON`. This legacy example uses the former `back-squat` ID; the importer creates an editable personal exercise for it, so dictionary metadata is optional:
 
 ```json
 {
@@ -320,8 +320,8 @@ Example shape:
 
 Use `Settings -> Create backup`.
 
-Backup JSON is intended for full local data export. It includes settings, the combined built-in
-and custom exercise dictionary, the global exercise comment log, body metrics, plans, training
+Backup JSON is intended for full local data export. It includes settings, the personal exercise
+dictionary, the global exercise comment log, body metrics, plans, training
 days, planned exercises, workout sessions, workout exercises, and workout sets.
 
 ### Exercise Comment Export

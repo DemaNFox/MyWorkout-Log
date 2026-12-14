@@ -3,7 +3,8 @@ import { nowIso } from '@shared/lib/date';
 import { AppError, assertNonEmpty } from '@shared/lib/errors';
 import { createId } from '@shared/lib/id';
 
-import { getAllExercises } from '../model/exerciseCatalog';
+import { findExerciseByName, getExerciseById } from '../model/exerciseCatalog';
+import { legacyExerciseNames } from '../model/legacyExerciseNames';
 import type { EquipmentType, Exercise, MovementType, MuscleGroup } from '../model/types';
 import type { MeasurementType, WeightMode } from '@shared/types/domain';
 
@@ -48,7 +49,7 @@ export class ExerciseCatalogRepository {
     );
     const merged = await this.db.getAll<{ source_id: string }>('SELECT source_id FROM exercise_merges');
     const hiddenIds = new Set(merged.map(row => row.source_id));
-    return [...getAllExercises(), ...customRows.map(toExercise)].filter(exercise => !hiddenIds.has(exercise.id)).sort((left, right) =>
+    return customRows.map(toExercise).filter(exercise => !hiddenIds.has(exercise.id)).sort((left, right) =>
       left.name.localeCompare(right.name),
     );
   }
@@ -79,6 +80,23 @@ export class ExerciseCatalogRepository {
     );
     const merged = aliases.find(alias => normalize(alias.source_name) === query);
     return merged ? this.getById(merged.target_id) : null;
+  }
+
+  async ensureLegacyBuiltIn(idOrName: string): Promise<Exercise | null> {
+    const legacy = getExerciseById(idOrName) ?? findExerciseByName(idOrName);
+    if (!legacy) return null;
+    const existing = await this.getById(legacy.id);
+    if (existing) return existing;
+    const localizedName = legacyExerciseNames[legacy.id] ?? legacy.name;
+    const byName = await this.findByName(localizedName);
+    if (byName && byName.equipmentType === legacy.equipmentType &&
+        byName.movementType === legacy.movementType &&
+        byName.defaultMeasurementType === legacy.defaultMeasurementType &&
+        (byName.defaultWeightMode ?? null) === (legacy.defaultWeightMode ?? null)) {
+      return byName;
+    }
+    await this.importAsCustom({ ...legacy, name: localizedName, isCustom: true });
+    return this.getById(legacy.id);
   }
 
   async create(input: CustomExerciseInput): Promise<Exercise> {
@@ -213,8 +231,8 @@ export class ExerciseCatalogRepository {
     );
     if (!customExercise) {
       throw new AppError(
-        'Built-in exercises cannot be deleted',
-        'exercise.builtInProtected',
+        'Exercise was not found',
+        'exercise.notFound',
       );
     }
     const referenced = await this.db.getFirst<{ id: string }>(
@@ -226,6 +244,11 @@ export class ExerciseCatalogRepository {
         'Remove this exercise from workout plans before deleting it',
         'exercise.inUse',
       );
+    }
+    for (const table of ['workout_exercises', 'exercise_comment_entries', 'progress_transfer_baselines']) {
+      if (await this.db.getFirst(`SELECT id FROM ${table} WHERE exercise_id = ? LIMIT 1`, [id])) {
+        throw new AppError('This exercise has workout history or comments', 'exercise.inUse');
+      }
     }
     await this.db.execute('DELETE FROM custom_exercises WHERE id = ?', [id]);
   }

@@ -109,7 +109,7 @@ export const ExercisesPage = () => {
       setForm(emptyForm());
       await load();
     } catch (error) {
-      Alert.alert('Cannot save exercise', error instanceof Error ? error.message : 'Unknown error');
+      Alert.alert('Не удалось сохранить упражнение', error instanceof Error ? error.message : 'Неизвестная ошибка');
     }
   };
 
@@ -127,17 +127,17 @@ export const ExercisesPage = () => {
   };
 
   const confirmDelete = (exercise: Exercise) => {
-    Alert.alert('Delete exercise', `Delete “${exercise.name}”?`, [
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert('Удалить упражнение', `Удалить «${exercise.name}»?`, [
+      { text: 'Отмена', style: 'cancel' },
       {
-        text: 'Delete',
+        text: 'Удалить',
         style: 'destructive',
         onPress: () => {
           void new ExerciseCatalogRepository(db)
             .delete(exercise.id)
             .then(load)
             .catch((error: unknown) =>
-              Alert.alert('Cannot delete exercise', error instanceof Error ? error.message : 'Unknown error'),
+              Alert.alert('Не удалось удалить упражнение', error instanceof Error ? error.message : 'Неизвестная ошибка'),
             );
         },
       },
@@ -187,8 +187,8 @@ export const ExercisesPage = () => {
   };
 
   return (
-    <Screen title="Упражнения" eyebrow="Каталог" subtitle="Выбирай готовые или добавляй свои.">
-      <Button onPress={() => { setEditingId(null); setForm(emptyForm()); setShowForm(current => !current); }} variant="secondary">{showForm ? 'Закрыть форму' : '+ Своё упражнение'}</Button>
+    <Screen title="Мои упражнения" eyebrow="Личный каталог" subtitle="Добавляй упражнения и настраивай их под свою программу.">
+      <Button onPress={() => { setEditingId(null); setForm(emptyForm()); setShowForm(current => !current); }} variant="secondary">{showForm ? 'Закрыть форму' : '+ Добавить упражнение'}</Button>
       <Button onPress={() => { setMergeMode(current => !current); setMergeSource(null); setMergePreview(null); setQuery(''); setShowForm(false); }} variant="secondary">
         {mergeMode ? 'Закрыть объединение' : 'Объединить упражнения'}
       </Button>
@@ -209,7 +209,7 @@ export const ExercisesPage = () => {
         </Text>
         <TextField label="Название" onChangeText={name => setForm(current => ({ ...current, name }))} value={form.name} />
         <OptionPicker
-          label="Equipment"
+          label="Оборудование"
           onChange={equipmentType =>
             setForm(current => ({
               ...current,
@@ -224,7 +224,7 @@ export const ExercisesPage = () => {
           value={form.equipmentType}
         />
         <OptionPicker
-          label="Measurement"
+          label="Как измерять"
           onChange={defaultMeasurementType =>
             setForm(current => ({
               ...current,
@@ -240,20 +240,20 @@ export const ExercisesPage = () => {
         />
         {form.defaultMeasurementType === 'weight_reps' ? (
           <OptionPicker
-            label="Weight entry"
+            label="Как учитывать вес"
             onChange={defaultWeightMode => setForm(current => ({ ...current, defaultWeightMode }))}
             options={['per_dumbbell', 'total'] satisfies WeightMode[]}
             value={form.defaultWeightMode ?? 'total'}
           />
         ) : null}
         <OptionPicker
-          label="Primary muscle"
+          label="Основная мышца"
           onChange={primaryMuscle => setForm(current => ({ ...current, primaryMuscle }))}
           options={muscleOptions}
           value={form.primaryMuscle}
         />
         <OptionPicker
-          label="Movement"
+          label="Тип движения"
           onChange={movementType => setForm(current => ({ ...current, movementType }))}
           options={movementOptions}
           value={form.movementType}
@@ -274,22 +274,23 @@ export const ExercisesPage = () => {
       </Card> : null}
 
       <TextField label="Поиск упражнений" onChangeText={setQuery} value={query} />
+      {exercises.length === 0 && !showForm ? <Text style={{ color: colors.muted }}>
+        Упражнений пока нет. Добавьте первое и выберите для него оборудование, мышцы и способ учёта веса.
+      </Text> : null}
       {visibleExercises.map(exercise => (
         <Card key={exercise.id}>
           <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'space-between' }}>
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>{exercise.name}</Text>
               <Text style={{ color: colors.muted }}>
-                {exercise.equipmentType} · {exercise.defaultMeasurementType}
-                {exercise.defaultWeightMode ? ` · ${exercise.defaultWeightMode}` : ''}
+                {formatOption(exercise.equipmentType)} · {formatOption(exercise.defaultMeasurementType)}
+                {exercise.defaultWeightMode ? ` · ${formatOption(exercise.defaultWeightMode)}` : ''}
               </Text>
               <Text style={{ color: colors.muted }}>
-                {exercise.primaryMuscles.join(', ')} · {exercise.movementType}
+                {exercise.primaryMuscles.map(formatOption).join(', ')} · {formatOption(exercise.movementType)}
               </Text>
             </View>
-            <Text style={{ color: exercise.isCustom ? colors.primary : colors.muted, fontWeight: '700' }}>
-              {exercise.isCustom ? 'Своё' : 'Каталог'}
-            </Text>
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>Моё</Text>
           </View>
           {mergeMode ? <Button
             disabled={!!mergeSource && mergeSource.id !== exercise.id &&
@@ -365,5 +366,19 @@ const OptionPicker = <T extends string>({
   );
 };
 
-const formatOption = (value: string): string =>
-  value.replace(/_/g, ' ').replace(/^./, character => character.toUpperCase());
+const optionLabels: Record<string, string> = {
+  bodyweight: 'Без оборудования', dumbbell: 'Гантели', barbell: 'Штанга',
+  kettlebell: 'Гиря', machine: 'Тренажёр', cable: 'Блок', band: 'Резинка', other: 'Другое',
+  weight_reps: 'Вес и повторения', bodyweight_reps: 'Повторения', duration: 'Время',
+  assisted_reps: 'Повторения с помощью', per_dumbbell: 'Вес одной гантели', total: 'Общий вес',
+  chest: 'Грудь', back: 'Спина', lats: 'Широчайшие', traps: 'Трапеции', shoulders: 'Плечи',
+  front_delts: 'Передние дельты', side_delts: 'Средние дельты', rear_delts: 'Задние дельты',
+  biceps: 'Бицепс', triceps: 'Трицепс', forearms: 'Предплечья', quads: 'Квадрицепсы',
+  hamstrings: 'Задняя поверхность бедра', glutes: 'Ягодицы', calves: 'Икры', core: 'Кор',
+  abs: 'Пресс', lower_back: 'Поясница', horizontal_press: 'Горизонтальный жим',
+  incline_press: 'Жим под углом', vertical_press: 'Вертикальный жим', row: 'Тяга',
+  vertical_pull: 'Вертикальная тяга', squat: 'Присед', hinge: 'Тазовый наклон',
+  lunge: 'Выпад', isolation: 'Изолирующее', carry: 'Перенос веса',
+};
+
+const formatOption = (value: string): string => optionLabels[value] ?? value;
