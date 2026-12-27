@@ -127,6 +127,7 @@ export class ExportService {
           dateFormat: settings.dateFormat,
           themeMode: settings.themeMode,
           themeAccent: settings.themeAccent,
+          weeklyGoal: settings.weeklyGoal ?? 0,
           timerAlert: settings.timerAlert,
           timerSoundUri: settings.timerSoundUri,
           timerSoundTitle: settings.timerSoundTitle,

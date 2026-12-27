@@ -54,6 +54,7 @@ export interface FullBackupPayload {
     | 'dateFormat'
     | 'themeMode'
     | 'themeAccent'
+    | 'weeklyGoal'
     | 'timerAlert'
     | 'timerSoundUri'
     | 'timerSoundTitle'

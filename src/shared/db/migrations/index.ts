@@ -18,6 +18,8 @@ import { themeAccentMigration } from './015_theme_accent';
 import { exerciseMergesMigration } from './016_exercise_merges';
 import { userOwnedExercisesMigration } from './017_user_owned_exercises';
 
+import {weeklyGoalMigration} from './018_weekly_goal';
+
 const migrations = [
   initialSchemaMigration,
   settingsPreferencesMigration,
@@ -36,6 +38,7 @@ const migrations = [
   themeAccentMigration,
   exerciseMergesMigration,
   userOwnedExercisesMigration,
+  weeklyGoalMigration,
 ] as const;
 
 type MigrationRow = { id: number };

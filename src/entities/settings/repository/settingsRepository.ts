@@ -9,6 +9,7 @@ type SettingsRow = {
   default_rest_sec: number;
   date_format: string | null;
   theme_mode?: UserSettings['themeMode'];
+  weekly_goal?: number;
   theme_accent?: UserSettings['themeAccent'];
   timer_alert?: UserSettings['timerAlert'];
   timer_sound_uri?: string | null;
@@ -27,6 +28,7 @@ const toSettings = (row: SettingsRow): UserSettings => ({
   defaultRestSec: row.default_rest_sec,
   dateFormat: row.date_format,
   themeMode: row.theme_mode ?? 'light',
+  weeklyGoal: row.weekly_goal ?? 0,
   themeAccent: row.theme_accent ?? 'green',
   timerAlert: row.timer_alert ?? 'vibrate',
   timerSoundUri: row.timer_sound_uri ?? null,
@@ -54,6 +56,7 @@ export class SettingsRepository {
       defaultRestSec: 90,
       dateFormat: 'dd.MM.yyyy',
       themeMode: 'light',
+      weeklyGoal: 0,
       themeAccent: 'green',
       timerAlert: 'vibrate',
       timerSoundUri: null,
@@ -88,6 +91,12 @@ export class SettingsRepository {
       ],
     );
     return settings;
+  }
+
+  async setWeeklyGoal(goal: number): Promise<void> {
+    if (!Number.isInteger(goal) || goal < 0 || goal > 7) throw new RangeError('Цель от 0 до 7');
+    await this.get();
+    await this.db.execute('UPDATE settings SET weekly_goal = ?, updated_at = ? WHERE id = ?', [goal, nowIso(), 'default']);
   }
 
   async update(

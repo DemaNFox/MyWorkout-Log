@@ -76,7 +76,10 @@ History and analytics are not separate storage layers. They are views/calculatio
 
 - History defaults to finished workout sessions from all programs; a filter shows only the active plan.
 - Progress defaults to compatible completed exercise sets across programs; a filter shows only the active plan. Exercises are matched by stable ID and compatible metric, measurement and weight mode.
-- Progress defaults to a repetition-based exercise and lets you switch between weight and repetition charts. The chart uses real workout dates on its horizontal axis; tapping a point shows that workout's date and value. Timed exercises remain selectable, but duration analytics is not yet implemented.
+- Overview groups completed sessions into seven-day blocks ending on the selected date. Choose 7, 14, 28 or 84 days. Comparison uses the immediately preceding interval of equal length. Missing durations suppress the period total. Mean duration uses recorded times only.
+- Load assigns each completed set to its current primary muscle or an unclassified group. Frequency counts distinct sessions per compatible exercise. Mean intervals use local calendar days.
+- Exercises shows individual sets, working and maximum weight, repetition totals, peak and mean repetitions, recorded rest, and duration results for timed movements. Tap a point to inspect the session. Legacy rows lacking IDs stay grouped by snapshot name and measurement profile.
+- Regularity shows four Monday-based weeks, with the same local dates used on Today. Multiple sessions per day count separately for totals and once for gaps between training days. Migration 018 adds settings.weekly_goal, initially 0 (unset). Selecting a goal changes only this preference.
 - Deleting a workout from history removes it from SQLite, so analytics is recalculated without it.
 
 During a workout, the information button in an exercise card opens its cross-program progress,

@@ -39,10 +39,6 @@ export class AnalyticsRepository {
        WHERE wset.completed = 1
          AND ws.status = 'completed'
          ${scope === 'active' ? 'AND ws.source_plan_id = ?' : ''}
-         AND (
-           we.source_planned_exercise_id IS NULL
-           OR EXISTS (SELECT 1 FROM planned_exercises pe WHERE pe.id = we.source_planned_exercise_id)
-         )
        GROUP BY COALESCE(we.exercise_id, we.name_snapshot), we.metric_type, we.measurement_type, we.weight_mode
        ORDER BY name_snapshot ASC`,
       scope === 'active' ? [activePlanId] : [],

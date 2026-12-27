@@ -9,6 +9,7 @@ export interface UserSettings {
   defaultRestSec: number;
   dateFormat: string | null;
   themeMode: ThemeMode;
+  weeklyGoal?: number;
   themeAccent: ThemeAccent;
   timerAlert: TimerAlertMode;
   timerSoundUri: string | null;

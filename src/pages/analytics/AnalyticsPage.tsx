@@ -1,210 +1,177 @@
-import { useCallback, useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
-
+import { useState, useCallback, useMemo, useEffect } from 'react';
+import { Alert, BackHandler, ActivityIndicator } from 'react-native';
+import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { MainTabParamList, RootStackParamList } from '@app/navigation/types';
 import { useDatabase } from '@app/providers/DatabaseProvider';
-import { getTrendColor } from '@entities/analytics/lib/getTrendColor';
-import type { AnalyticsExercise, ExerciseHistoryRow } from '@entities/analytics/model/types';
-import { AnalyticsRepository } from '@entities/analytics/repository/analyticsRepository';
-import { ExerciseProgressChart } from '@entities/analytics/ui/ExerciseProgressChart';
-import { Card } from '@shared/ui/Card';
-import { EmptyState } from '@shared/ui/EmptyState';
+import { SettingsRepository } from '@entities/settings/repository/settingsRepository';
+import { loadActivity } from '@entities/analytics/repository/activityRepository';
+import type { SessionActivity } from '@entities/analytics/model/activity';
+import { overview, shortDate, stamp, shiftDay } from '@entities/analytics/lib/overview';
 import { Screen } from '@shared/ui/Screen';
-import { TextField } from '@shared/ui/TextField';
-import { useThemeColors } from '@shared/ui/theme';
+import { Regularity } from '@widgets/regularity';
+import { ExerciseTrends } from '@widgets/exercise-trends/ExerciseTrends';
+import { Overview, Compare } from '@widgets/activity/Overview';
+import { Load, Frequency } from '@widgets/activity/Breakdown';
+import { Choices, Label, Link, Row, type Panel } from '@widgets/activity/Controls';
 
-export const AnalyticsPage = () => {
+const tabs: Panel[] = ['Обзор', 'Упражнения', 'Регулярность'];
+const periods = [1, 2, 4, 12];
+
+export function AnalyticsPage() {
   const db = useDatabase();
-  const colors = useThemeColors();
-  const [exercises, setExercises] = useState<AnalyticsExercise[]>([]);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [history, setHistory] = useState<ExerciseHistoryRow[]>([]);
-  const [query, setQuery] = useState('');
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { params } = useRoute<RouteProp<MainTabParamList, 'Analytics'>>();
+  const [panel, go] = useState<Panel>('Обзор');
+  const [exercise, choose] = useState('');
   const [scope, setScope] = useState<'all' | 'active'>('all');
-  const selected =
-    exercises.find(exercise => getExerciseKey(exercise) === selectedKey) ?? null;
-
-  const best = useMemo(
-    () =>
-      history.reduce<ExerciseHistoryRow | null>((currentBest, row) => {
-        if (!currentBest) {
-          return row;
-        }
-        if (row.bestWeight > currentBest.bestWeight) {
-          return row;
-        }
-        if (row.bestWeight === currentBest.bestWeight && row.repsAtBestWeight > currentBest.repsAtBestWeight) {
-          return row;
-        }
-        return currentBest;
-      }, null),
-    [history],
-  );
-
-  const bestSingle = useMemo(
-    () =>
-      history.reduce<ExerciseHistoryRow | null>((currentBest, row) => {
-        if (!currentBest) {
-          return row;
-        }
-        if (row.bestSingleWeight > currentBest.bestSingleWeight) {
-          return row;
-        }
-        if (row.bestSingleWeight === currentBest.bestSingleWeight && row.repsAtBestSingleWeight > currentBest.repsAtBestSingleWeight) {
-          return row;
-        }
-        return currentBest;
-      }, null),
-    [history],
-  );
-
-  const load = useCallback(async () => {
-    const repository = new AnalyticsRepository(db);
-    const nextExercises = await repository.listExercises(scope);
-    const preferredExercises = scope === 'all' ? await repository.listExercises('active') : nextExercises;
-    const nextSelected =
-      nextExercises.find(exercise => getExerciseKey(exercise) === selectedKey) ??
-      preferredExercises.find(exercise => exercise.metricType !== 'duration') ??
-      nextExercises.find(exercise => exercise.metricType !== 'duration') ??
-      nextExercises[0] ??
-      null;
-    setExercises(nextExercises);
-    setSelectedKey(getExerciseKey(nextSelected));
-    setHistory(nextSelected ? await (scope === 'all'
-      ? repository.getExerciseHistoryAcrossPlans(nextSelected)
-      : repository.getExerciseHistory(nextSelected)) : []);
-  }, [db, selectedKey, scope]);
-
+  const [sessions, update] = useState<SessionActivity[]>([]);
+  const [loading, wait] = useState(true);
+  const [error, fail] = useState(false);
+  const [goal, setGoal] = useState(0);
+  const [period, setPeriod] = useState(2);
+  const [offset, move] = useState(0);
+  const [today, setToday] = useState(() => stamp(new Date()));
+  const [calendarEnd, setCalendarEnd] = useState<string>();
+  const [date, setDate] = useState<string>();
+  useEffect(() => {
+    if (!params) return;
+    setScope('all');
+    move(0);
+    setCalendarEnd(undefined);
+    setDate(params.day);
+    go(params.view === 'calendar' ? 'Регулярность' : 'Обзор');
+  }, [params]);
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load]),
+      let live = true;
+      setToday(stamp(new Date()));
+      fail(false);
+      void Promise.all([loadActivity(db, scope), new SettingsRepository(db).get()])
+        .then(([items, settings]) => {
+          if (live) {
+            update(items);
+            setGoal(settings.weeklyGoal ?? 0);
+          }
+        })
+        .catch(() => {
+          if (live) fail(true);
+        })
+        .finally(() => {
+          if (live) wait(false);
+        });
+      return () => {
+        live = false;
+      };
+    }, [db, scope]),
   );
-
-  const chooseExercise = async (exercise: AnalyticsExercise) => {
-    setSelectedKey(getExerciseKey(exercise));
-    const repository = new AnalyticsRepository(db);
-    setHistory(await (scope === 'all'
-      ? repository.getExerciseHistoryAcrossPlans(exercise)
-      : repository.getExerciseHistory(exercise)));
-    setPickerOpen(false);
-    setQuery('');
+  const detail = !tabs.includes(panel);
+  useFocusEffect(
+    useCallback(() => {
+      if (!detail) return;
+      const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+        go('Обзор');
+        return true;
+      });
+      return () => listener.remove();
+    }, [detail]),
+  );
+  const weeks = periods[period]!;
+  const anchor = calendarEnd ?? today;
+  const data = useMemo(
+    () => overview(sessions, shiftDay(anchor, -offset * 7 * weeks), weeks),
+    [sessions, anchor, offset, weeks],
+  );
+  const openWorkout = (workoutId: string) => navigation.navigate('WorkoutDetails', { workoutId });
+  const props = {
+    data,
+    go,
+    openWorkout,
+    choose: (key: string) => {
+      choose(key);
+      go('Упражнения');
+    },
   };
-
+  const onGoal = (value: number) => {
+    void new SettingsRepository(db)
+      .setWeeklyGoal(value)
+      .then(() => setGoal(value))
+      .catch(() => Alert.alert('Не удалось сохранить цель'));
+  };
   return (
-    <Screen title="Прогресс" eyebrow="Динамика" subtitle="Результаты по упражнениям.">
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        {([['all', 'Все программы'], ['active', 'Текущая']] as const).map(([value, label]) => (
-          <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: scope === value }}
-            onPress={() => setScope(value)}
-            style={{ backgroundColor: scope === value ? colors.primary : colors.secondarySurface, borderRadius: 12, padding: 12, flex: 1, alignItems: 'center' }}>
-            <Text style={{ color: scope === value ? colors.primaryText : colors.secondaryText, fontWeight: '800' }}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <Card>
-        <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>{selected?.name ?? 'Выбери упражнение'}</Text>
-        <Pressable accessibilityRole="button" onPress={() => setPickerOpen(current => !current)}><Text style={{ color: colors.primary, fontWeight: '800' }}>Сменить упражнение ▾</Text></Pressable>
-        {exercises.length === 0 ? (
-          <EmptyState text="Заверши хотя бы один подход, чтобы увидеть прогресс." />
-        ) : null}
-        {pickerOpen ? <TextField label="Поиск" onChangeText={setQuery} placeholder="Название упражнения" value={query} /> : null}
-        {pickerOpen ? <View style={{ gap: 8 }}>
-          {exercises.filter(exercise => exercise.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(exercise => {
-            const key = getExerciseKey(exercise);
-            const isSelected = selectedKey === key;
-
-            return (
-            <Pressable
-              key={key}
-              onPress={() => void chooseExercise(exercise)}
-              style={({ pressed }) => ({
-                minHeight: 44,
-                justifyContent: 'center',
-                borderRadius: 12,
-                borderWidth: isSelected ? 0 : 1,
-                borderColor: colors.secondaryBorder,
-                backgroundColor: isSelected ? colors.primary : colors.secondarySurface,
-                opacity: pressed ? 0.82 : 1,
-                paddingHorizontal: 12,
-                paddingVertical: 10,
-              })}>
-              <Text
-                style={{
-                  color: isSelected ? colors.primaryText : colors.secondaryText,
-                  fontSize: 16,
-                  fontWeight: '800',
-                }}>
-                {exercise.name}
-              </Text>
-            </Pressable>
-            );
-          })}
-        </View> : null}
-      </Card>
-
-      {selected?.metricType === 'duration' ? <Card><Text style={{ color: colors.text, fontWeight: '800' }}>Упражнение на время</Text><Text style={{ color: colors.muted }}>График длительности пока недоступен. Выполненные подходы сохранены в истории тренировок.</Text></Card> : null}
-
-      {selected?.metricType !== 'duration' && selected && best ? (
-        <Card>
-          <Text style={{ color: colors.muted, fontWeight: '700' }}>ЛУЧШИЙ РАБОЧИЙ ПОДХОД</Text>
-          <Text style={{ color: colors.text, fontSize: 24, fontWeight: '800' }}>
-            {best.bestWeight} кг × {best.repsAtBestWeight}
-          </Text>
-          {bestSingle ? (
-            <Text style={{ color: colors.muted }}>
-              Лучший отдельный подход: {bestSingle.bestSingleWeight} кг × {bestSingle.repsAtBestSingleWeight}
-            </Text>
-          ) : null}
-          <Text style={{ color: colors.muted }}>
-            Записано тренировок: {history.length}
-          </Text>
-        </Card>
-      ) : null}
-
-      {selected?.metricType !== 'duration' && history.length > 0 ? <ExerciseProgressChart rows={history} /> : null}
-
-      {selected?.metricType !== 'duration' && history.length > 0 ? (
-        <Card>
-          <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Последние результаты</Text>
-          <View
-            style={{
-              flexDirection: 'row',
-              borderBottomWidth: 1,
-              borderBottomColor: colors.border,
-              paddingBottom: 8,
-              gap: 8,
-            }}>
-            <Text style={{ color: colors.muted, flex: 1, fontWeight: '800' }}>Дата</Text>
-            <Text style={{ color: colors.muted, width: 82, fontWeight: '800' }}>Вес × повт.</Text>
-            <Text style={{ color: colors.muted, width: 48, fontWeight: '800' }}>Подх.</Text>
-            <Text style={{ color: colors.muted, width: 56, fontWeight: '800' }}>Тренд</Text>
-          </View>
-          {history.map(row => (
-            <View
-              key={`${row.workoutSessionId}-${row.workoutExerciseId}`}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                borderBottomWidth: 1,
-                borderBottomColor: colors.border,
-                paddingVertical: 8,
-                gap: 8,
-              }}>
-              <Text style={{ color: colors.text, flex: 1 }}>{row.date.slice(0, 10)}</Text>
-              <Text style={{ color: colors.text, width: 82 }}>
-                {row.bestWeight} x {row.repsAtBestWeight}
-              </Text>
-              <Text style={{ color: colors.text, width: 48 }}>{row.completedSets}</Text>
-              <Text style={{ color: getTrendColor(row.trend), fontWeight: '800', width: 56 }}>{row.trend === 'up' ? '↑ Рост' : row.trend === 'down' ? '↓ Спад' : '—'}</Text>
-            </View>
-          ))}
-        </Card>
-      ) : null}
+    <Screen key={panel} title={detail ? panel : 'Прогресс'} eyebrow="Динамика">
+      {detail ? (
+        <Link label="‹ Обзор" onPress={() => go('Обзор')} />
+      ) : (
+        <Choices items={tabs} value={tabs.indexOf(panel)} onChange={(i) => go(tabs[i]!)} />
+      )}
+      <Choices
+        items={['Все программы', 'Текущая']}
+        value={scope === 'all' ? 0 : 1}
+        onChange={(i) => {
+          const next = i ? 'active' : 'all';
+          if (next !== scope) {
+            wait(true);
+            setScope(next);
+            choose('');
+            move(0);
+          }
+        }}
+      />
+      {panel === 'Упражнения' ? (
+        <ExerciseTrends scope={scope} initialKey={exercise} openWorkout={openWorkout} />
+      ) : loading ? (
+        <ActivityIndicator />
+      ) : error ? (
+        <Label>Не удалось загрузить историю тренировок.</Label>
+      ) : panel === 'Регулярность' ? (
+        <Regularity
+          key={date}
+          initialDay={date}
+          sessions={sessions}
+          openWorkout={openWorkout}
+          goal={goal}
+          onGoal={onGoal}
+          onFrequency={(end) => {
+            setCalendarEnd(end);
+            setDate(end);
+            move(0);
+            setPeriod(2);
+            go('Частота');
+          }}
+        />
+      ) : (
+        <>
+          <Choices
+            items={['7 дней', '14 дней', '4 недели', '12 недель']}
+            value={period}
+            onChange={(i) => {
+              move(0);
+              setCalendarEnd(undefined);
+              setPeriod(i);
+            }}
+          />
+          <Row>
+            <Link label="‹ Ранее" onPress={() => move(offset + 1)} />
+            <Label>
+              {shortDate(data.current.first)} — {shortDate(data.current.last)}.{data.current.last.slice(0, 4)}
+            </Label>
+            {offset === 0 && calendarEnd && calendarEnd !== today ? (
+              <Link label="К сегодня" onPress={() => setCalendarEnd(undefined)} />
+            ) : null}
+            {offset > 0 ? <Link label="Позже ›" onPress={() => move(offset - 1)} /> : null}
+          </Row>
+          {panel === 'Обзор' ? (
+            <Overview key={data.current.first + scope + period} {...props} />
+          ) : panel === 'Сравнение' ? (
+            <Compare {...props} />
+          ) : panel === 'Нагрузка' ? (
+            <Load {...props} />
+          ) : (
+            <Frequency {...props} />
+          )}
+        </>
+      )}
     </Screen>
   );
-};
-
-const getExerciseKey = (exercise: AnalyticsExercise | null): string | null =>
-  exercise ? `${exercise.exerciseId ?? `name:${exercise.name}`}:${exercise.metricType ?? 'reps'}:${exercise.measurementType ?? 'weight_reps'}:${exercise.weightMode ?? ''}` : null;
+}

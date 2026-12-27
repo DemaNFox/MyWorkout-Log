@@ -4,7 +4,12 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 
-import type { RootStackParamList } from "@app/navigation/types";
+import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
+import { WeekSummary } from "@widgets/regularity";
+import { loadActivity } from "@entities/analytics/repository/activityRepository";
+import type { Activity } from "@entities/analytics/model/activity";
+import { SettingsRepository } from "@entities/settings/repository/settingsRepository";
+import type { MainTabParamList, RootStackParamList } from "@app/navigation/types";
 import { useDatabase } from "@app/providers/DatabaseProvider";
 import type { Plan } from "@entities/plan/model/types";
 import { PlanRepository } from "@entities/plan/repository/planRepository";
@@ -25,6 +30,8 @@ export const HomePage = () => {
   const colors = useThemeColors();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const tabs = useNavigation<BottomTabNavigationProp<MainTabParamList>>();
+  const [week,setWeek] = useState<{sessions:Activity[];goal:number}>();
   const [activePlan, setActivePlan] = useState<Plan | null>(null);
   const [trainingDays, setTrainingDays] = useState<TrainingDay[]>([]);
   const [activeWorkout, setActiveWorkout] = useState<WorkoutSession | null>(
@@ -50,7 +57,12 @@ export const HomePage = () => {
   useFocusEffect(
     useCallback(() => {
       void load();
-    }, [load]),
+      let live = true;
+      void Promise.all([loadActivity(db,'all',true),new SettingsRepository(db).get()])
+        .then(([sessions,settings])=>{if(live)setWeek({sessions,goal:settings.weeklyGoal??0});})
+        .catch(()=>{if(live)setWeek(undefined);});
+      return ()=>{live=false;};
+    }, [load, db]),
   );
 
   const openWorkout = async (dayId: string) => {
@@ -188,7 +200,14 @@ export const HomePage = () => {
               : "Создай программу на вкладке «Программы»."}
           </Text>
         )}
+        {activePlan ? <Pressable accessibilityRole="button" onPress={()=>navigation.navigate("PlanDetails",{planId:activePlan.id})}>
+          <Text style={{color:colors.primaryText,fontWeight:"700",textAlign:"center"}}>Посмотреть программу ›</Text>
+        </Pressable> : null}
       </View>
+      {week ? <WeekSummary {...week}
+        openWorkout={workoutId=>navigation.navigate("WorkoutDetails",{workoutId})}
+        onProgress={()=>tabs.navigate("Analytics",{view:"overview"})}
+        onDay={day=>tabs.navigate("Analytics",{view:"calendar",day})}/> : null}
       {!activeWorkout && trainingDays.length > 1 ? (
         <View style={{ gap: spacing.sm }}>
           <Text style={{ color: colors.text, fontSize: 17, fontWeight: "800" }}>
@@ -209,9 +228,12 @@ export const HomePage = () => {
           ))}
         </View>
       ) : null}
-      <Text style={{ color: colors.text, fontSize: 17, fontWeight: "800" }}>
-        Последние тренировки
-      </Text>
+      <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}>
+        <Text style={{color:colors.text,fontSize:17,fontWeight:"800",flexShrink:1}}>Последние тренировки</Text>
+        <Pressable accessibilityRole="button" onPress={()=>tabs.navigate("History")} style={{padding:8}}>
+          <Text style={{color:colors.primary,fontWeight:"700"}}>Все ›</Text>
+        </Pressable>
+      </View>
       {recentWorkouts.length === 0 ? (
         <Card>
           <EmptyState text="После первой тренировки здесь появится история." />

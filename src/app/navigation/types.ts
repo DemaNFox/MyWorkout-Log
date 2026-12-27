@@ -11,5 +11,5 @@ export type MainTabParamList = {
   Home: undefined;
   Plans: undefined;
   History: undefined;
-  Analytics: undefined;
+  Analytics: { view: 'overview' | 'calendar'; day?: string } | undefined;
 };
