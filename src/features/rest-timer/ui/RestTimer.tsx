@@ -18,6 +18,7 @@ import { Button } from '@shared/ui/Button';
 import { useThemeColors } from '@shared/ui/theme';
 
 interface RestTimerProps {
+  disabled?: boolean;
   autoStartKey?: number;
   onComplete?: (elapsedSec: number) => void;
   onReset?: () => void;
@@ -31,6 +32,7 @@ interface RestTimerProps {
 
 export const RestTimer = ({
   autoStartKey = 0,
+  disabled = false,
   onComplete,
   onReset,
   onStarted,
@@ -49,21 +51,22 @@ export const RestTimer = ({
   const [customSeconds, setCustomSeconds] = useState('30');
   const [running, setRunning] = useState(false);
   const [alertVisible, setAlertVisible] = useState(false);
-  const [alertMode, setAlertMode] = useState<TimerAlertMode>('vibrate');
-  const [soundUri, setSoundUri] = useState<string | null>(null);
-  const [soundVolume, setSoundVolume] = useState(1);
+  const [ready, setReady] = useState(false);
+  const handledKey = useRef(0);
+  const revision = useRef(0);
+  const lastResume = useRef<string | null>(null);
   const onCompleteRef = useRef(onComplete);
   const onResetRef = useRef(onReset);
   const onStartedRef = useRef(onStarted);
   const onStopRef = useRef(onStop);
   const onTargetChangedRef = useRef(onTargetChanged);
   const onTickRef = useRef(onTick);
-  const alertModeRef = useRef(alertMode);
+  const alertModeRef = useRef<TimerAlertMode>('vibrate');
   const backgroundedRef = useRef(false);
   const completedRef = useRef(false);
   const runningStartedAtMsRef = useRef<number | null>(null);
-  const soundUriRef = useRef(soundUri);
-  const soundVolumeRef = useRef(soundVolume);
+  const soundUriRef = useRef<string | null>(null);
+  const soundVolumeRef = useRef(1);
   const targetSecRef = useRef(selectedSec);
   const dismissAlert = useCallback(() => setAlertVisible(false), []);
 
@@ -79,66 +82,89 @@ export const RestTimer = ({
   }, [onComplete, onReset, onStarted, onStop, onTargetChanged, onTick]);
 
   useEffect(() => {
-    alertModeRef.current = alertMode;
-    soundUriRef.current = soundUri;
-    soundVolumeRef.current = soundVolume;
-    targetSecRef.current = selectedSec;
-  }, [alertMode, selectedSec, soundUri, soundVolume]);
-
-  useEffect(() => {
+    let alive = true;
+    setReady(false);
     void new SettingsRepository(db).get().then(settings => {
+      if (!alive) return;
       const nextPresets = [settings.restPreset1Sec, settings.restPreset2Sec, settings.restPreset3Sec].filter(
         seconds => seconds > 0,
       );
       const defaultRestSec = settings.defaultRestSec > 0 ? settings.defaultRestSec : nextPresets[1] ?? 90;
       setPresets(nextPresets.length > 0 ? nextPresets : [60, 90, 120]);
-      if (!runningStartedAtMsRef.current) {
+      if (runningStartedAtMsRef.current === null) {
+        targetSecRef.current = defaultRestSec;
         setSelectedSec(defaultRestSec);
         setRemainingSec(defaultRestSec);
         setCustomParts(defaultRestSec);
       }
-      setAlertMode(settings.timerAlert);
-      setSoundUri(settings.timerSoundUri);
-      setSoundVolume(settings.timerSoundVolume);
-    });
+      alertModeRef.current = settings.timerAlert;
+      soundUriRef.current = settings.timerSoundUri;
+      soundVolumeRef.current = settings.timerSoundVolume;
+      setReady(true);
+    }).catch(() => { if (alive) setReady(true); });
+    return () => { alive = false; revision.current++; };
   }, [db]);
 
   useEffect(() => {
-    if (autoStartKey <= 0) {
+    if (disabled) {
+      // A timed exercise owns the native alarm. Never cancel it from the rest controls.
+      revision.current++;
+      handledKey.current = autoStartKey;
+      runningStartedAtMsRef.current = null;
+      completedRef.current = true;
+      setRunning(false);
+      setRemainingSec(targetSecRef.current);
+      setAlertVisible(false);
       return;
     }
-    completedRef.current = false;
-    runningStartedAtMsRef.current = Date.now();
-    setRemainingSec(selectedSec);
-    onTickRef.current?.(selectedSec);
-    onStartedRef.current?.(selectedSec);
-    void scheduleSystemAlert(selectedSec * 1000);
-    setRunning(true);
-  }, [autoStartKey, selectedSec]);
-
-  useEffect(() => {
-    if (!resumeStartedAt || !resumeTargetSec) {
-      return;
-    }
-    const startedAtMs = new Date(resumeStartedAt).getTime();
-    runningStartedAtMsRef.current = startedAtMs;
-    targetSecRef.current = resumeTargetSec;
-    completedRef.current = false;
-    const elapsedSec = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
-    const nextRemainingSec = Math.max(0, resumeTargetSec - elapsedSec);
-    setSelectedSec(resumeTargetSec);
-    setCustomParts(resumeTargetSec);
-    setRemainingSec(nextRemainingSec);
-    onTickRef.current?.(nextRemainingSec);
-    if (nextRemainingSec > 0) {
-      void scheduleSystemAlert(nextRemainingSec * 1000);
+    if (!ready) return;
+    if (autoStartKey > 0 && autoStartKey !== handledKey.current) {
+      handledKey.current = autoStartKey;
+      lastResume.current = null;
+      revision.current++;
+      completedRef.current = false;
+      runningStartedAtMsRef.current = Date.now();
+      const target = targetSecRef.current;
+      setRemainingSec(target);
+      onTickRef.current?.(target);
+      scheduleSystemAlert(target * 1000);
+      onStartedRef.current?.(target);
       setRunning(true);
       return;
     }
-    void isNativeTimerAlertActive().then(isActive => {
-      completeTimer(resumeTargetSec, isActive);
-    });
-  }, [resumeStartedAt, resumeTargetSec]);
+    if (!resumeStartedAt || resumeTargetSec === null) return;
+    const resumeKey = resumeStartedAt + ':' + resumeTargetSec;
+    if (lastResume.current === resumeKey) return;
+    lastResume.current = resumeKey;
+    // Persistence echoes a just-started or locally adjusted timer. Preserve its original deadline.
+    if (completedRef.current || (autoStartKey && runningStartedAtMsRef.current === null)) return;
+    if (runningStartedAtMsRef.current !== null && targetSecRef.current === resumeTargetSec) return;
+    const startedAt = runningStartedAtMsRef.current ?? Date.parse(resumeStartedAt);
+    if (!Number.isFinite(startedAt)) return;
+    const token = ++revision.current;
+    runningStartedAtMsRef.current = startedAt;
+    targetSecRef.current = resumeTargetSec || selectedSec;
+    completedRef.current = false;
+    const leftMs = startedAt + resumeTargetSec * 1000 - Date.now();
+    const seconds = Math.max(0, Math.ceil(leftMs / 1000));
+    if (resumeTargetSec > 0) {
+      setSelectedSec(resumeTargetSec);
+      setCustomParts(resumeTargetSec);
+    }
+    setRemainingSec(seconds);
+    onTickRef.current?.(seconds);
+    if (leftMs > 0) {
+      scheduleSystemAlert(leftMs);
+      setRunning(true);
+    } else if (running) {
+      scheduleSystemAlert(1);
+      completeTimer(resumeTargetSec);
+    } else {
+      void isNativeTimerAlertActive().then(isActive => {
+        if (token === revision.current) completeTimer(resumeTargetSec, isActive);
+      });
+    }
+  }, [autoStartKey, disabled, ready, resumeStartedAt, resumeTargetSec]);
 
   useEffect(() => {
     if (!running) {
@@ -147,7 +173,7 @@ export const RestTimer = ({
     const syncRemaining = (showAlert = !backgroundedRef.current) => {
       const startedAtMs = runningStartedAtMsRef.current;
       const targetSec = targetSecRef.current;
-      if (!startedAtMs) {
+      if (startedAtMs === null) {
         return;
       }
       const elapsedSec = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
@@ -164,13 +190,16 @@ export const RestTimer = ({
     const intervalId = setInterval(syncRemaining, 1000);
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        void isNativeTimerAlertActive().then(isActive => {
-          syncRemaining(isActive);
-          if (!isActive) {
-            setAlertVisible(false);
-          }
-          backgroundedRef.current = false;
-        });
+        backgroundedRef.current = false;
+        const started = runningStartedAtMsRef.current;
+        if (started !== null && Date.now() >= started + targetSecRef.current * 1000) {
+          const token = revision.current;
+          void isNativeTimerAlertActive().then(isActive => {
+            if (revision.current === token) syncRemaining(isActive);
+          });
+        } else {
+          syncRemaining();
+        }
         return;
       }
       backgroundedRef.current = true;
@@ -187,6 +216,7 @@ export const RestTimer = ({
       return;
     }
     completedRef.current = true;
+    runningStartedAtMsRef.current = null;
     setRunning(false);
     setRemainingSec(0);
     onTickRef.current?.(0);
@@ -204,8 +234,8 @@ export const RestTimer = ({
     }
     targetSecRef.current = nextSeconds;
 
+    revision.current++;
     if (!running) {
-      cancelScheduledTimerAlert();
       runningStartedAtMsRef.current = null;
       completedRef.current = false;
       setRemainingSec(nextSeconds);
@@ -220,12 +250,8 @@ export const RestTimer = ({
     setRemainingSec(nextRemainingSec);
     onTickRef.current?.(nextRemainingSec);
     onTargetChangedRef.current?.(nextSeconds);
-    cancelScheduledTimerAlert();
-    if (nextRemainingSec > 0) {
-      void scheduleSystemAlert(nextRemainingSec * 1000);
-      return;
-    }
-    completeTimer(nextSeconds);
+    scheduleSystemAlert(Math.max(1, startedAtMs + nextSeconds * 1000 - Date.now()));
+    if (nextRemainingSec === 0) completeTimer(nextSeconds);
   };
 
   const setCustomParts = (totalSeconds: number) => {
@@ -248,12 +274,15 @@ export const RestTimer = ({
   };
 
   const stop = () => {
+    revision.current++;
+    runningStartedAtMsRef.current = null;
     cancelScheduledTimerAlert();
     setRunning(false);
     onStopRef.current?.(Math.max(0, selectedSec - remainingSec));
   };
 
   const reset = () => {
+    revision.current++;
     cancelScheduledTimerAlert();
     setRunning(false);
     runningStartedAtMsRef.current = null;
@@ -268,14 +297,18 @@ export const RestTimer = ({
     completedRef.current = false;
     runningStartedAtMsRef.current = Date.now() - (selectedSec - targetSec) * 1000;
     setRemainingSec(targetSec);
-    void scheduleSystemAlert(targetSec * 1000);
+    revision.current++;
+    scheduleSystemAlert(targetSec * 1000);
     setRunning(true);
   };
 
-  const scheduleSystemAlert = async (delayMs: number) => {
-    await requestTimerAlertPermission();
-    scheduleTimerAlert(delayMs, alertModeRef.current, soundUriRef.current, soundVolumeRef.current);
+  const scheduleSystemAlert = (delayMs: number) => {
+    backgroundedRef.current = AppState.currentState === 'background';
+    scheduleTimerAlert(delayMs, alertModeRef.current, soundUriRef.current, soundVolumeRef.current, 'rest');
+    void requestTimerAlertPermission();
   };
+
+  if (!ready || disabled) return null;
 
   return (
     <>
@@ -289,7 +322,7 @@ export const RestTimer = ({
           gap: 8,
         }}>
         <View style={{ alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          <Text style={{ color: colors.muted, fontSize: 13, fontWeight: '800' }}>Rest</Text>
+          <Text style={{ color: colors.muted, fontSize: 13, fontWeight: '800' }}>Отдых</Text>
           <Text
             style={{
               color: remainingSec === 0 ? colors.success : colors.text,
@@ -336,13 +369,13 @@ export const RestTimer = ({
               gap: 12,
               padding: 16,
             }}>
-            <Text style={{ color: colors.text, fontSize: 20, fontWeight: '900' }}>Timer finished</Text>
+            <Text style={{ color: colors.text, fontSize: 20, fontWeight: '900' }}>Отдых завершён</Text>
             <Button
               onPress={() => {
                 stopTimerSound();
                 setAlertVisible(false);
               }}>
-              Stop alert
+              Остановить сигнал
             </Button>
           </View>
         </View>
@@ -488,6 +521,7 @@ const IconTimerButton = ({ disabled = false, icon, onPress, secondary = false }:
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={{'play-arrow': 'Начать отдых', replay: 'Повторить отдых', stop: 'Остановить отдых', 'restart-alt': 'Сбросить отдых'}[icon]}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({

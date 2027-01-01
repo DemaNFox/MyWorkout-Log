@@ -1,207 +1,161 @@
 package com.workoutlogger.mvp
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Service
+import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
-import android.os.Build
-import android.os.IBinder
-import android.os.VibrationEffect
-import android.os.Vibrator
+import android.os.*
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 class WorkoutTimerAlertService : Service() {
-  private var mediaPlayer: MediaPlayer? = null
+  private val player = WorkoutTimerAlertPlayer()
+  private val handler = Handler(Looper.getMainLooper())
   private var vibrator: Vibrator? = null
-
-  override fun onCreate() {
-    super.onCreate()
-    ensureChannel()
-  }
-
-  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
-      stopAlert()
-      return START_NOT_STICKY
-    }
-
-    val mode = intent?.getStringExtra(WorkoutTimerAlertReceiver.EXTRA_MODE) ?: MODE_VIBRATE
-    val soundUri = intent?.getStringExtra(WorkoutTimerAlertReceiver.EXTRA_SOUND_URI)
-    val volume = intent?.getDoubleExtra(WorkoutTimerAlertReceiver.EXTRA_VOLUME, 1.0) ?: 1.0
-    isAlertActive = true
-    startForeground(NOTIFICATION_ID, createNotification())
-    startAlert(mode, soundUri, volume)
-    return START_NOT_STICKY
-  }
-
-  override fun onDestroy() {
-    releaseAlert()
-    super.onDestroy()
-  }
+  private var playing: String? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
-  private fun createNotification(): Notification {
-    val alertIntent = Intent(this, WorkoutTimerAlertActivity::class.java).apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val token = intent?.getStringExtra("timerId")
+    if (intent == null || token == null || !isCurrent(this, token)) {
+      if (!isAlertActive) stopSelf(startId)
+      return START_NOT_STICKY
     }
-    val contentIntent = PendingIntent.getActivity(
-      this,
-      REQUEST_OPEN_APP,
-      alertIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-    val stopIntent = Intent(this, WorkoutTimerAlertService::class.java).apply {
-      action = ACTION_STOP
-    }
-    val stopPendingIntent = PendingIntent.getService(
-      this,
-      REQUEST_STOP_ALERT,
-      stopIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-
-    return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle("Timer finished")
-      .setContentText("Open Workout Logger to continue.")
-      .setCategory(NotificationCompat.CATEGORY_ALARM)
-      .setPriority(NotificationCompat.PRIORITY_MAX)
-      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setAutoCancel(false)
-      .setOngoing(true)
-      .setSilent(true)
-      .setContentIntent(contentIntent)
-      .setFullScreenIntent(contentIntent, true)
-      .addAction(R.mipmap.ic_launcher, "Stop timer", stopPendingIntent)
-      .build()
-  }
-
-  private fun startAlert(mode: String, soundUri: String?, volume: Double) {
+    if (playing == token) return START_NOT_STICKY
     releaseAlert()
-    if (mode == MODE_SOUND || mode == MODE_SOUND_VIBRATE) {
-      val player = MediaPlayer()
-      runCatching {
-        player.apply {
-          setAudioAttributes(
-            AudioAttributes.Builder()
-              .setUsage(AudioAttributes.USAGE_ALARM)
-              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-              .build(),
-          )
-          setDataSource(
-            this@WorkoutTimerAlertService,
-            soundUri?.let(Uri::parse) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-          )
-          isLooping = true
-          val normalizedVolume = volume.coerceIn(0.0, 1.0).toFloat()
-          setVolume(normalizedVolume, normalizedVolume)
-          prepare()
-          start()
-        }
-        mediaPlayer = player
-      }.onFailure {
-        player.release()
-      }
-    }
-    if (mode == MODE_VIBRATE || mode == MODE_SOUND_VIBRATE) {
+    playing = token
+    runningIntent = intent
+    isAlertActive = true
+    startForeground(NOTIFICATION_ID, notification(this, intent, false))
+    WorkoutTimerScheduler.accepted(this)
+    val mode = intent.getStringExtra("mode")
+    val volume = intent.getDoubleExtra("volume", 1.0).coerceIn(0.0, 1.0)
+    if (mode == "vibrate" || mode == "sound-vibrate") {
       vibrator = getSystemService(Vibrator::class.java)
       val pattern = longArrayOf(0L, 350L, 180L, 350L, 180L, 650L)
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
-      } else {
-        @Suppress("DEPRECATION")
-        vibrator?.vibrate(pattern, 0)
-      }
+      @Suppress("DEPRECATION")
+      if (Build.VERSION.SDK_INT >= 26) vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+      else vibrator?.vibrate(pattern, 0)
     }
-  }
-
-  private fun stopAlert() {
-    val wasActive = isAlertActive
-    isAlertActive = false
-    releaseAlert()
-    stopForeground(STOP_FOREGROUND_REMOVE)
-    stopSelf()
-    if (wasActive) {
-      notifyAlertStopped(this)
+    if ((mode == "sound" || mode == "sound-vibrate") && volume > 0) {
+      player.play(this, intent.getStringExtra("soundUri"), volume.toFloat())
     }
+    if (intent.getStringExtra("kind") == "test") {
+      handler.postDelayed({ stop(this, token) }, 8000L)
+    }
+    return START_NOT_STICKY
   }
 
   private fun releaseAlert() {
-    mediaPlayer?.run {
-      if (isPlaying) {
-        stop()
-      }
-      release()
-    }
-    mediaPlayer = null
+    handler.removeCallbacksAndMessages(null)
+    player.stop()
     vibrator?.cancel()
     vibrator = null
   }
 
-  private fun ensureChannel() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-      return
+  override fun onDestroy() {
+    releaseAlert()
+    if (playing == WorkoutTimerScheduler.current(this) && playing != null) {
+      runningIntent = null
+      isAlertActive = false
+      WorkoutTimerScheduler.finished(this)
+      notifyStopped(this)
     }
-    val notificationManager = getSystemService(NotificationManager::class.java)
-    notificationManager.createNotificationChannel(
-      NotificationChannel(CHANNEL_ID, "Active workout timer alert", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "Continuous alert when a workout timer is finished"
-        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        setSound(null, null)
-        enableVibration(false)
-      },
-    )
+    super.onDestroy()
   }
 
   companion object {
-    private const val ACTION_START = "com.workoutlogger.mvp.START_TIMER_ALERT_SERVICE"
-    private const val ACTION_STOP = "com.workoutlogger.mvp.STOP_TIMER_ALERT_SERVICE"
     const val ACTION_ALERT_STOPPED = "com.workoutlogger.mvp.TIMER_ALERT_STOPPED"
-    private const val CHANNEL_ID = "workout_rest_timer_active_v4"
-    private const val MODE_SOUND = "sound"
-    private const val MODE_SOUND_VIBRATE = "sound-vibrate"
-    private const val MODE_VIBRATE = "vibrate"
     private const val NOTIFICATION_ID = 5101
-    private const val REQUEST_OPEN_APP = 5102
-    private const val REQUEST_STOP_ALERT = 5103
-    @Volatile
-    var isAlertActive: Boolean = false
+    @Volatile var isAlertActive = false
       private set
 
-    fun start(context: Context, mode: String, soundUri: String?, volume: Double) {
-      val intent = Intent(context, WorkoutTimerAlertService::class.java).apply {
-        action = ACTION_START
-        putExtra(WorkoutTimerAlertReceiver.EXTRA_MODE, mode)
-        putExtra(WorkoutTimerAlertReceiver.EXTRA_SOUND_URI, soundUri)
-        putExtra(WorkoutTimerAlertReceiver.EXTRA_VOLUME, volume)
-      }
-      ContextCompat.startForegroundService(context, intent)
+    private var runningIntent: Intent? = null
+
+    fun showIfRinging(activity: Activity) {
+      val alert = runningIntent ?: return
+      if (isAlertActive) activity.startActivity(Intent(activity, WorkoutTimerAlertActivity::class.java)
+        .putExtras(alert).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
 
-    fun stop(context: Context) {
-      val wasActive = isAlertActive
+    fun isCurrent(c: Context, timerId: String) = WorkoutTimerScheduler.current(c) == timerId
+
+    fun start(c: Context, alert: Intent) {
+      ContextCompat.startForegroundService(c, Intent(c, WorkoutTimerAlertService::class.java).putExtras(alert))
+    }
+
+    fun stop(c: Context, timerId: String? = null) {
+      if (timerId != null && !isCurrent(c, timerId)) return
+      val active = isAlertActive
+      runningIntent = null
       isAlertActive = false
-      context.stopService(Intent(context, WorkoutTimerAlertService::class.java))
-      context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
-      if (wasActive) {
-        notifyAlertStopped(context)
+      WorkoutTimerScheduler.finished(c)
+      c.stopService(Intent(c, WorkoutTimerAlertService::class.java))
+      c.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+      if (active || timerId != null) notifyStopped(c)
+    }
+
+    private fun notifyStopped(c: Context) {
+      c.sendBroadcast(Intent(ACTION_ALERT_STOPPED).setPackage(c.packageName))
+    }
+
+    fun postFallback(c: Context, alert: Intent) {
+      runCatching {
+        c.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(c, alert, true))
+        if (alert.getStringExtra("kind") == "test") {
+          val token = alert.getStringExtra("timerId")!!
+          Handler(Looper.getMainLooper()).postDelayed({ stop(c, token) }, 8000)
+        }
+      }.onFailure {
+        Log.e("WorkoutTimer", "Fallback notification unavailable", it)
+        WorkoutTimerScheduler.finished(c)
       }
     }
 
-    private fun notifyAlertStopped(context: Context) {
-      context.sendBroadcast(
-        Intent(ACTION_ALERT_STOPPED).setPackage(context.packageName),
-      )
+    private fun notification(c: Context, alert: Intent, fallback: Boolean): Notification {
+      val id = alert.getStringExtra("timerId")!!
+      val mode = alert.getStringExtra("mode")
+      val sound = fallback && (mode == "sound" || mode == "sound-vibrate") && alert.getDoubleExtra("volume", 1.0) > 0
+      val buzz = fallback && (mode == "vibrate" || mode == "sound-vibrate")
+      val channel = if (fallback) "workout_backup_${sound}_$buzz" else "workout_rest_timer_active_v4"
+      val tone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+      if (Build.VERSION.SDK_INT >= 26) {
+        c.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+          NotificationChannel(channel, if (fallback) "Резервный сигнал" else "Завершение таймера", NotificationManager.IMPORTANCE_HIGH).apply {
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setSound(if (sound) tone else null, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+            enableVibration(buzz)
+          })
+      }
+      val unique = Uri.parse("workout-timer://alarm/$id")
+      val show = PendingIntent.getActivity(c, 5102, Intent(c, WorkoutTimerAlertActivity::class.java)
+        .setData(unique).putExtras(alert).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE)
+      val stop = PendingIntent.getBroadcast(c, 5103, Intent(c, WorkoutTimerAlertReceiver::class.java)
+        .setData(unique).putExtra("timerId",id).setAction(WorkoutTimerAlertReceiver.ACTION_STOP_TIMER_ALERT),
+        PendingIntent.FLAG_IMMUTABLE)
+      val title = when (alert.getStringExtra("kind")) {
+        "exercise" -> "Время упражнения истекло"
+        "test" -> "Проверка таймера"
+        else -> "Отдых завершён"
+      }
+      return NotificationCompat.Builder(c, channel)
+        .setSmallIcon(R.drawable.ic_workout_timer).setContentTitle(title)
+        .setContentText("Нажмите, чтобы открыть таймер")
+        .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setContentIntent(show).setFullScreenIntent(show, true)
+        .apply {
+          if (fallback && alert.getStringExtra("kind") == "test") setTimeoutAfter(8000)
+          if (sound) setSound(tone)
+          if (buzz) setVibrate(longArrayOf(0,350,180,350))
+        }
+        .addAction(R.drawable.ic_workout_timer,"Остановить сигнал",stop).build()
     }
   }
 }

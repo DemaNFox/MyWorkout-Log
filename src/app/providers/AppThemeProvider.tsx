@@ -1,5 +1,6 @@
 import { type PropsWithChildren, useEffect, useMemo, useState } from 'react';
 
+import { setTimerAppearance } from '@shared/lib/timerAlert';
 import { useDatabase } from '@app/providers/DatabaseProvider';
 import { SettingsRepository } from '@entities/settings/repository/settingsRepository';
 import { getThemeColors, ThemeContext, type ThemeAccent, type ThemeMode } from '@shared/ui/theme';
@@ -11,6 +12,10 @@ export const AppThemeProvider = ({ children }: PropsWithChildren) => {
   useEffect(() => {
     void new SettingsRepository(db).get().then(settings => setAppearance({ mode: settings.themeMode, accent: settings.themeAccent }));
   }, [db]);
+
+  useEffect(() => {
+    setTimerAppearance(appearance.mode, appearance.accent);
+  }, [appearance]);
 
   const value = useMemo(
     () => ({

@@ -46,6 +46,8 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
   const scrollRef = useRef<ScrollView | null>(null);
   const exerciseOffsetsRef = useRef(new Map<string, number>());
   const restorePendingRef = useRef(true);
+  const timerRevision = useRef(0);
+  const exerciseAlarmRef = useRef<string | null>(null);
   const exerciseTimerFinishingRef = useRef(false);
   const exerciseTimerWasBackgroundedRef = useRef(false);
   const exerciseTimerAlertModeRef = useRef<TimerAlertMode>('vibrate');
@@ -94,7 +96,23 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
   useTimerAlertDismissal(exerciseAlertVisible, dismissExerciseAlert);
 
   const load = useCallback(async () => {
+    const token = timerRevision.current;
     const nextDetails = await new WorkoutRepository(db).getDetails(route.params.workoutId);
+    if (token !== timerRevision.current) return;
+    const exerciseSet = nextDetails ? findActiveExerciseSet(nextDetails) : null;
+    if (exerciseSet?.exerciseStartedAt && exerciseAlarmRef.current !== exerciseSet.exerciseStartedAt) {
+      const settings = await new SettingsRepository(db).get();
+      if (token !== timerRevision.current) return;
+      const target = exerciseSet.targetDurationSec ?? exerciseSet.actualDurationSec ?? 0;
+      const delay = Date.parse(exerciseSet.exerciseStartedAt) + target * 1000 - Date.now();
+      exerciseTimerAlertModeRef.current = settings.timerAlert;
+      exerciseAlarmRef.current = exerciseSet.exerciseStartedAt;
+      exerciseTimerWasBackgroundedRef.current = delay <= 0 || AppState.currentState === 'background';
+      if (delay > 0) {
+        scheduleTimerAlert(delay, settings.timerAlert, settings.timerSoundUri, settings.timerSoundVolume, 'exercise');
+        void requestTimerAlertPermission();
+      }
+    }
     setDetails(nextDetails);
     if (nextDetails) {
       const nextEdits: typeof edits = {};
@@ -128,6 +146,7 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
 
   useEffect(() => {
     void load();
+    return () => { timerRevision.current++; };
   }, [load]);
 
   useEffect(() => {
@@ -156,12 +175,14 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
       ) {
         return;
       }
+      const revision = timerRevision.current;
       exerciseTimerFinishingRef.current = true;
       try {
         await new WorkoutRepository(db).stopExerciseTimer(activeSet.id, targetDurationSec);
         const shouldShowAlert =
           exerciseTimerAlertModeRef.current !== 'silent' &&
           (!exerciseTimerWasBackgroundedRef.current || (await isNativeTimerAlertActive()));
+        if (revision !== timerRevision.current) return;
         setExerciseAlertVisible(shouldShowAlert);
         setActiveExerciseSetId(null);
         setExerciseElapsedSec(targetDurationSec);
@@ -201,9 +222,10 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
         return;
       }
       const repository = new WorkoutRepository(db);
-      if (activeExerciseSetId === setId) {
+      const token = ++timerRevision.current;
+      if (activeExerciseSetId) {
         cancelScheduledTimerAlert();
-        await repository.stopExerciseTimer(setId, exerciseElapsedSec);
+        await repository.stopExerciseTimer(activeExerciseSetId, exerciseElapsedSec);
       }
       if (activeRestSetId && activeRestSetId !== setId) {
         await repository.finishRest(activeRestSetId);
@@ -217,13 +239,15 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
       );
       setActiveExerciseSetId(null);
       setExerciseElapsedSec(0);
+      // Refresh before dispatching auto-start so a pending read cannot clear the new rest id.
+      await load();
+      if (token !== timerRevision.current) return;
       setActiveRestSetId(setId);
       setActiveRestRemainingSec(null);
       setActiveRestStartedAt(null);
       setActiveRestTargetSec(null);
       setRestTimerStartKey(current => current + 1);
       setExpandedExerciseId(null);
-      await load();
     } catch (error) {
       Alert.alert('Cannot complete set', error instanceof Error ? error.message : 'Unknown error');
     }
@@ -296,6 +320,7 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
     if (isFinishing) {
       return;
     }
+    timerRevision.current++;
     setIsFinishing(true);
     try {
       stopTimerSound();
@@ -331,6 +356,7 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
           text: 'Cancel workout',
           style: 'destructive',
           onPress: () => {
+            timerRevision.current++;
             stopTimerSound();
             void new WorkoutRepository(db)
               .deleteSession(route.params.workoutId)
@@ -394,6 +420,7 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
   const toggleExerciseTimer = async (set: WorkoutSet) => {
     const repository = new WorkoutRepository(db);
     try {
+      const token = ++timerRevision.current;
       if (activeExerciseSetId === set.id) {
         cancelScheduledTimerAlert();
         await repository.stopExerciseTimer(set.id, exerciseElapsedSec);
@@ -403,14 +430,21 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
         await load();
         return;
       }
-      if (activeExerciseSetId) {
-        cancelScheduledTimerAlert();
-        await repository.stopExerciseTimer(activeExerciseSetId, exerciseElapsedSec);
-      }
       const durationSec = parseDurationInput(edits[set.id]?.durationInput ?? '');
       if (durationSec === null || durationSec <= 0) {
         Alert.alert('Cannot start timer', 'Enter a duration greater than zero in mm:ss format.');
         return;
+      }
+      if (activeExerciseSetId) {
+        cancelScheduledTimerAlert();
+        await repository.stopExerciseTimer(activeExerciseSetId, exerciseElapsedSec);
+      }
+      if (activeRestSetId) {
+        await repository.finishRest(activeRestSetId);
+        setActiveRestSetId(null);
+        setActiveRestStartedAt(null);
+        setActiveRestTargetSec(null);
+        setActiveRestRemainingSec(null);
       }
       await repository.updatePendingSetValues(set.id, {
         actualWeight: 0,
@@ -418,17 +452,17 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
         actualDurationSec: durationSec,
         targetDurationSec: durationSec,
       });
-      await repository.startExerciseTimer(set.id);
       const settings = await new SettingsRepository(db).get();
+      if (token !== timerRevision.current) return;
+      await repository.startExerciseTimer(set.id);
       exerciseTimerAlertModeRef.current = settings.timerAlert;
-      await requestTimerAlertPermission();
-      scheduleTimerAlert(
-        durationSec * 1000,
-        settings.timerAlert,
-        settings.timerSoundUri,
-        settings.timerSoundVolume,
-      );
-      exerciseTimerWasBackgroundedRef.current = false;
+      const startedSet = await repository.getSet(set.id);
+      if (token !== timerRevision.current || !startedSet?.exerciseStartedAt) return;
+      exerciseAlarmRef.current = startedSet.exerciseStartedAt;
+      const delay = Date.parse(startedSet.exerciseStartedAt) + durationSec * 1000 - Date.now();
+      scheduleTimerAlert(Math.max(1, delay), settings.timerAlert, settings.timerSoundUri, settings.timerSoundVolume, 'exercise');
+      void requestTimerAlertPermission();
+      exerciseTimerWasBackgroundedRef.current = AppState.currentState === 'background';
       setExerciseAlertVisible(false);
       setActiveExerciseSetId(set.id);
       setExerciseElapsedSec(0);
@@ -730,6 +764,7 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
           borderTopColor: colors.border,
         }}>
         <RestTimer
+          disabled={Boolean(activeExerciseSetId) || isFinishing}
           autoStartKey={restTimerStartKey}
           onComplete={durationSec => void finishActiveRest(durationSec)}
           onReset={() => void resetActiveRest()}
@@ -857,14 +892,14 @@ export const WorkoutSessionPage = ({ route, navigation }: Props) => {
               padding: 16,
             }}>
             <Text style={{ color: colors.text, fontSize: 20, fontWeight: '900' }}>
-              Exercise time finished
+              Время упражнения истекло
             </Text>
             <Button
               onPress={() => {
                 stopTimerSound();
                 setExerciseAlertVisible(false);
               }}>
-              Stop alert
+              Остановить сигнал
             </Button>
           </View>
         </View>

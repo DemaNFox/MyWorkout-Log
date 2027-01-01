@@ -1,81 +1,71 @@
-import { NativeEventEmitter, NativeModules, PermissionsAndroid, Platform, Vibration } from 'react-native';
-
-import type { TimerAlertMode } from '@entities/settings/model/types';
+import { Alert, NativeEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import type { TimerAlertMode, UserSettings } from '@entities/settings/model/types';
+import type { ThemeMode, ThemeAccent } from '@shared/ui/theme';
 
 type WorkoutTimerSoundModule = {
-  cancelScheduledTimerAlert?: () => void;
-  dismissTimerAlert?: () => void;
-  isTimerAlertActive?: () => Promise<boolean>;
-  pickNotificationSound?: () => Promise<{ uri: string | null; title: string | null }>;
-  playNotificationSound?: (uri: string | null, volume: number) => void;
-  requestFullScreenAlertPermission?: () => Promise<boolean>;
-  scheduleTimerAlert?: (delayMs: number, mode: TimerAlertMode, uri: string | null, volume: number) => void;
-  showTimerAlert?: () => void;
-  stopSound?: () => void;
+  cancelScheduledTimerAlert: () => void;
+  isTimerAlertActive: () => Promise<boolean>;
+  pickNotificationSound: () => Promise<{ uri: string | null; title: string | null }>;
+  requestFullScreenAlertPermission: () => Promise<boolean>;
+  scheduleTimerAlert: (delayMs: number, mode: TimerAlertMode, uri: string | null, volume: number,
+    kind: string, theme: ThemeMode, accent: ThemeAccent) => void;
+  testTimer: (mode: TimerAlertMode, uri: string | null, volume: number, theme: ThemeMode, accent: ThemeAccent) => Promise<boolean>;
 };
 
-const workoutTimerSound = NativeModules.WorkoutTimerSound as WorkoutTimerSoundModule | undefined;
-const timerAlertEventEmitter = workoutTimerSound
-  ? new NativeEventEmitter(NativeModules.WorkoutTimerSound)
-  : null;
+const native = NativeModules.WorkoutTimerSound as WorkoutTimerSoundModule | undefined;
+const emitter = native ? new NativeEventEmitter(NativeModules.WorkoutTimerSound) : null;
 
-export const playTimerAlert = (mode: TimerAlertMode, soundUri: string | null, volume: number): void => {
-  if (mode !== 'silent') {
-    workoutTimerSound?.showTimerAlert?.();
-  }
-  if (mode === 'sound' || mode === 'sound-vibrate') {
-    workoutTimerSound?.playNotificationSound?.(soundUri, volume);
-  }
-  if (mode === 'vibrate' || mode === 'sound-vibrate') {
-    Vibration.vibrate([0, 250, 150, 250]);
-  }
+let appearance: {mode:ThemeMode; accent:ThemeAccent} = {mode:'light',accent:'green'};
+export const setTimerAppearance = (mode: ThemeMode, accent: ThemeAccent) => {
+  appearance = {mode,accent};
 };
+export const pickTimerSound = async () =>
+  native?.pickNotificationSound() ?? { uri: null, title: null };
 
-export const pickTimerSound = async (): Promise<{ uri: string | null; title: string | null }> =>
-  workoutTimerSound?.pickNotificationSound?.() ?? { uri: null, title: null };
-
-let fullScreenPermissionRequested = false;
-
-export const requestTimerAlertPermission = async (): Promise<boolean> => {
-  if (Platform.OS !== 'android') {
+let asked = false;
+export const requestTimerAlertPermission = async (manual = false): Promise<boolean> => {
+  if (Platform.OS !== 'android') return true;
+  if (asked && !manual) return true;
+  asked = true;
+  try {
+    if (Platform.Version >= 33) {
+      const key = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+      if (!(await PermissionsAndroid.check(key)) &&
+          (await PermissionsAndroid.request(key)) !== PermissionsAndroid.RESULTS.GRANTED) {
+        Alert.alert('Уведомления выключены', 'Разреши уведомления Workout Logger в настройках Android, чтобы видеть обратный отсчёт на экране блокировки.');
+        return false;
+      }
+    }
+    if (Platform.Version >= 34) return await native?.requestFullScreenAlertPermission() ?? false;
     return true;
-  }
-  const notificationsGranted =
-    Platform.Version < 33 ||
-    (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) === PermissionsAndroid.RESULTS.GRANTED;
-  if (!notificationsGranted) {
+  } catch {
+    Alert.alert('Проверь разрешения таймера', 'В настройках Android разреши уведомления и полноэкранные оповещения.');
     return false;
   }
-  if (Platform.Version >= 34 && !fullScreenPermissionRequested) {
-    fullScreenPermissionRequested = true;
-    return workoutTimerSound?.requestFullScreenAlertPermission?.() ?? false;
+};
+
+export const testTimer = async (s: UserSettings) => {
+  if (!(await requestTimerAlertPermission(true))) return;
+  try {
+    if (!await native?.testTimer(s.timerAlert,s.timerSoundUri,s.timerSoundVolume,s.themeMode,s.themeAccent)) {
+      Alert.alert('Таймер уже запущен', 'Дождись окончания отсчёта перед проверкой.');
+    }
+  } catch {
+    Alert.alert('Проверка не запустилась', 'Проверь разрешения таймера в Android.');
   }
-  return true;
 };
 
 export const scheduleTimerAlert = (
-  delayMs: number,
-  mode: TimerAlertMode,
-  soundUri: string | null,
-  volume: number,
+  delayMs: number, mode: TimerAlertMode, soundUri: string | null, volume: number, kind: 'rest'|'exercise',
 ): void => {
-  workoutTimerSound?.scheduleTimerAlert?.(delayMs, mode, soundUri, volume);
+  native?.scheduleTimerAlert(delayMs, mode, soundUri, volume, kind, appearance.mode, appearance.accent);
 };
-
-export const cancelScheduledTimerAlert = (): void => {
-  workoutTimerSound?.cancelScheduledTimerAlert?.();
-};
-
-export const stopTimerSound = (): void => {
-  workoutTimerSound?.stopSound?.();
-  workoutTimerSound?.cancelScheduledTimerAlert?.();
-  workoutTimerSound?.dismissTimerAlert?.();
-};
-
+export const cancelScheduledTimerAlert = (): void => native?.cancelScheduledTimerAlert();
+export const stopTimerSound = cancelScheduledTimerAlert;
 export const isNativeTimerAlertActive = async (): Promise<boolean> =>
-  workoutTimerSound?.isTimerAlertActive?.() ?? false;
+  native?.isTimerAlertActive() ?? false;
 
 export const subscribeToNativeTimerAlertStopped = (onStopped: () => void): (() => void) => {
-  const subscription = timerAlertEventEmitter?.addListener('timerAlertStopped', onStopped);
+  const subscription = emitter?.addListener('timerAlertStopped', onStopped);
   return () => subscription?.remove();
 };

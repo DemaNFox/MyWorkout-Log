@@ -16,7 +16,7 @@ import type { TimerAlertMode, UserSettings } from '@entities/settings/model/type
 import { SettingsRepository } from '@entities/settings/repository/settingsRepository';
 import { Button } from '@shared/ui/Button';
 import { Card } from '@shared/ui/Card';
-import { pickTimerSound } from '@shared/lib/timerAlert';
+import { pickTimerSound, testTimer } from '@shared/lib/timerAlert';
 import { Screen } from '@shared/ui/Screen';
 import { TextField } from '@shared/ui/TextField';
 import {
@@ -349,8 +349,15 @@ export const SettingsPage = () => {
       <Card>
         <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Оповещение таймера</Text>
         <Text style={{ color: colors.muted }}>
-          Sound uses the selected system alarm tone when the rest timer reaches zero.
+          {settings?.timerAlert === 'silent' || settings?.timerAlert === 'vibrate'
+            ? 'Звук выключен. Для звукового сигнала выбери режим со звуком.'
+            : settings?.timerSoundVolume === 0 ? 'Громкость таймера на нуле.'
+            : 'Громкость также зависит от уровня будильника в Android.'}
         </Text>
+        <Button disabled={!settings} onPress={() => { if (settings) void testTimer(settings); }}>
+          Проверить таймер · 15 с
+        </Button>
+        <Text style={{color: colors.muted,fontSize: 13}}>Запусти проверку и заблокируй экран. Сигнал выключится сам через 8 секунд.</Text>
         <Pressable
           accessibilityRole="button"
           onPress={() => setTimerAlertPickerVisible(true)}
@@ -368,11 +375,11 @@ export const SettingsPage = () => {
           </Text>
         </Pressable>
         <Button onPress={() => void chooseTimerSound()} variant="secondary">
-          Sound: {settings?.timerSoundTitle ?? 'System alarm'}
+          Мелодия · {settings?.timerSoundTitle ?? 'Системный будильник'}
         </Button>
         <View style={{ gap: 8 }}>
           <Text style={{ color: colors.muted, fontSize: 13, fontWeight: '700' }}>
-            Sound volume: {Math.round((settings?.timerSoundVolume ?? 1) * 100)}%
+            Громкость · {Math.round((settings?.timerSoundVolume ?? 1) * 100)}%
           </Text>
           <Slider
             minimumTrackTintColor={colors.primary}
@@ -551,7 +558,7 @@ export const SettingsPage = () => {
               gap: 8,
               padding: 16,
             }}>
-            <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Timer alert</Text>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Оповещение таймера</Text>
             {timerAlertModes.map(mode => (
               <Pressable
                 accessibilityRole="button"
@@ -624,13 +631,13 @@ const getExportErrorMessage = (error: unknown): string => {
 
 const getTimerAlertLabel = (mode: TimerAlertMode): string => {
   if (mode === 'sound-vibrate') {
-    return 'Sound + vibrate';
+    return 'Звук и вибрация';
   }
   if (mode === 'sound') {
-    return 'Sound';
+    return 'Звук';
   }
   if (mode === 'vibrate') {
-    return 'Vibrate';
+    return 'Вибрация';
   }
-  return 'Silent';
+  return 'Без сигнала';
 };

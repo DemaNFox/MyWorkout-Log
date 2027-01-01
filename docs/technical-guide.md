@@ -66,7 +66,7 @@ The app stores:
 - Select a specific training day before starting a workout.
 - Resume an active workout at the first unfinished exercise.
 - Edit planned exercises, including their metric type and targets.
-- Timed sets use an exercise timer independent from the rest timer.
+- Starting a timed set ends the current rest. Only one countdown owns the alarm at a time.
 - Completing a set carries its edited values into the next pending set.
 - A new workout prefills editable set values from the latest completed matching exercise in the active program, including another day of that program. Stable exercise IDs take precedence over names; planned targets remain unchanged.
 - On the first opening of Today with matching results in another program, a one-time prompt offers to save those older sets as a starting baseline for the active program. Accepting affects newly started workouts only; completed results in the active program always take precedence. Declining is remembered. Existing workouts and history are not rewritten.
@@ -351,6 +351,14 @@ Timer alert settings are available in `Settings`:
 - sound + vibration;
 - system alarm sound picker;
 - in-app volume slider.
+
+### Android alerts and lock screen
+
+The countdown uses a public notification with a system chronometer and finish time. It includes no workout names or personal records. Android controls notification visibility and full-screen access. A silent timer still displays its countdown. Stopping or replacing a timer invalidates the pending alarm.
+
+The native alarm and the in-process callback share a unique timer ID. Sound modes use the alarm audio stream, trying the selected URI, the default alarm, then a short repeating tone. A zero volume setting, vibration-only mode or silent mode intentionally suppresses sound. Android volume, interruption policy and audio routing still apply.
+
+Use Settings → Тренировка → Проверить таймер for a 15-second check without a workout. Lock the device, wake the display, inspect the countdown, and check the finish dialog. A test alert stops after eight seconds. A workout alert continues until dismissed.
 
 ## Android Build
 
