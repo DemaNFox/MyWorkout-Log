@@ -21,17 +21,27 @@
 
 ## Как выглядит приложение
 
-Иллюстрации интерфейса с демонстрационными данными. Они показывают основные экраны, но отдельные детали могут отличаться от текущей сборки.
+Иллюстрации версии 1.8.1 с демонстрационными данными. Нажмите на экран, чтобы рассмотреть детали.
 
-| Сегодня | Программы | Тренировка |
+| Сегодня | Программы | История |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/today.png" width="240" alt="Главный экран и активная программа"> | <img src="docs/screenshots/programs.png" width="240" alt="Дни программы"> | <img src="docs/screenshots/workout.png" width="240" alt="Запись подхода во время тренировки"> |
+| [![Активная программа и сводка за неделю](docs/screenshots/today.png)](docs/screenshots/today.png) | [![Выбор активной программы](docs/screenshots/programs.png)](docs/screenshots/programs.png) | [![Журнал завершённых тренировок](docs/screenshots/history.png)](docs/screenshots/history.png) |
 
-| История | Прогресс |
-|:---:|:---:|
-| <img src="docs/screenshots/history.png" width="240" alt="История завершённых тренировок"> | <img src="docs/screenshots/progress.png" width="240" alt="График прогресса по упражнению"> |
+### Тренировка и отдых
 
-[Все экраны одним изображением](docs/screenshots/contact-sheet.png)
+| Запись подхода | Экран блокировки | Сигнал таймера |
+|:---:|:---:|:---:|
+| [![Ввод веса и повторений, таймер отдыха](docs/screenshots/workout.png)](docs/screenshots/workout.png) | [![До конца отдыха осталась 1 минута 24 секунды](docs/screenshots/countdown.png)](docs/screenshots/countdown.png) | [![Окно завершения отдыха с кнопкой остановки](docs/screenshots/alert.png)](docs/screenshots/alert.png) |
+
+Оформление уведомления зависит от версии Android и настроек телефона.
+
+### Прогресс
+
+| Обзор за 4 недели | Динамика упражнения | Регулярность |
+|:---:|:---:|:---:|
+| [![Число занятий по неделям, время и подходы](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Сумма повторений в жиме гантелей по датам](docs/screenshots/progress.png)](docs/screenshots/progress.png) | [![Календарь занятий и интервалы между тренировками](docs/screenshots/regularity.png)](docs/screenshots/regularity.png) |
+
+[Все девять экранов одним изображением](docs/screenshots/contact-sheet.png)
 
 ## Установка
 

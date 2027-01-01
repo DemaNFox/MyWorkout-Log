@@ -1,195 +1,377 @@
-"""Draw public README previews with fictional workout data.
-
-Requires Pillow: python -m pip install Pillow
-"""
-
+"""Render public README examples from fictional data. Run with Python and Pillow."""
+from functools import lru_cache
 from pathlib import Path
-
+from math import sin, cos, pi
 from PIL import Image, ImageDraw, ImageFont
 
-
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs" / "screenshots"
-OUT.mkdir(parents=True, exist_ok=True)
-
+OUT = Path(__file__).resolve().parents[1] / 'docs' / 'screenshots'
+OUT.mkdir(exist_ok=True)
+BG, CARD, SOFT, EDGE = '#101a18', '#1b2825', '#233e32', '#31423b'
+INK, SUB, MINT, DARK = '#f1f6f2', '#afc2ba', '#6dd8af', '#10271d'
+S = 2
 W, H = 480, 960
-BG = "#101b18"
-SURFACE = "#1d2c27"
-SURFACE_2 = "#23372f"
-GREEN = "#6ed5aa"
-TEXT = "#f2f7f3"
-MUTED = "#a9bcb0"
-LINE = "#34453c"
-DARK = "#123127"
-
-FONT_DIR = Path("C:/Windows/Fonts")
-REGULAR = FONT_DIR / "segoeui.ttf"
-BOLD = FONT_DIR / "segoeuib.ttf"
+screens = []
+days = [1, 3, 5, 8, 10, 12, 14, 15, 17, 22, 24, 26]
+titles = ['Верх тела', 'Ноги и корпус', 'Спина и плечи']
 
 
-def font(size, bold=False):
-    return ImageFont.truetype(str(BOLD if bold else REGULAR), size)
+@lru_cache(None)
+def font(size, bold):
+    name = 'segoeuib' if bold else 'segoeui'
+    path = Path('C:/Windows/Fonts') / (name + '.ttf')
+    if not path.exists():
+        path = 'DejaVuSans' + ('-Bold' if bold else '') + '.ttf'
+    return ImageFont.truetype(str(path), size * S)
 
 
-def txt(draw, xy, value, size=18, color=TEXT, bold=False):
-    draw.text(xy, value, font=font(size, bold), fill=color)
+def text(x, y, value, size=19, color=INK, bold=False, anchor='l', width=None):
+    face = font(size, bold)
+    if width:
+        while face.getlength(str(value)) > width*S:
+            size -= 1
+            assert size >= 13, value
+            face = font(size, bold)
+    rect = d.textbbox((x*S, y*S), str(value), font=face, anchor=anchor+'m')
+    assert rect[0] >= 0 and rect[2] <= W*S and rect[3] <= H*S, value
+    d.text((x*S, y*S), str(value), font=face, fill=color, anchor=anchor+'m')
 
 
-def box(draw, xy, fill=SURFACE, radius=22, outline=None):
-    draw.rounded_rectangle(xy, radius=radius, fill=fill, outline=outline, width=2)
+def mid(x, y, label, size=19, color=INK, bold=True, width=None):
+    text(x, y, label, size, color, bold, 'm', width)
 
 
-def line(draw, xy, fill=LINE, width=2):
-    draw.line(xy, fill=fill, width=width)
+def box(x, y, w, h, fill=CARD, r=22, edge=None):
+    d.rounded_rectangle((x*S, y*S, (x+w)*S, (y+h)*S), r*S, fill, edge, width=S)
 
 
-def base(title, active):
-    image = Image.new("RGB", (W, H), BG)
-    d = ImageDraw.Draw(image)
-    txt(d, (28, 16), "9:41", 17, TEXT, True)
-    d.ellipse((403, 22, 414, 33), fill=TEXT)
-    d.rounded_rectangle((423, 22, 453, 34), radius=4, outline=TEXT, width=2)
-    d.rectangle((427, 26, 444, 30), fill=TEXT)
-    txt(d, (28, 83), title, 38, TEXT, True)
-    d.rectangle((0, 875, W, H), fill=SURFACE)
-    line(d, (0, 875, W, 875))
-    tabs = [("Сегодня", 51), ("Программы", 153), ("История", 277), ("Прогресс", 382)]
-    for name, x in tabs:
-        color = GREEN if name == active else MUTED
-        if name == "Сегодня":
-            box(d, (x + 20, 893, x + 44, 916), color, 5)
-            d.rectangle((x + 25, 890, x + 29, 900), fill=color)
-            d.rectangle((x + 36, 890, x + 40, 900), fill=color)
-        elif name == "Программы":
-            box(d, (x + 27, 892, x + 50, 916), None, 4, color)
-            line(d, (x + 32, 899, x + 44, 899), color)
-            line(d, (x + 32, 906, x + 44, 906), color)
-        elif name == "История":
-            d.ellipse((x + 22, 892, x + 47, 917), outline=color, width=2)
-            line(d, (x + 34, 896, x + 34, 904, x + 40, 908), color)
+def line(points, color=EDGE, weight=2):
+    d.line([(x*S, y*S) for x, y in points], fill=color, width=weight*S, joint='curve')
+
+
+def circle(x, y, radius, color, outline=None, weight=2):
+    d.ellipse(((x-radius)*S, (y-radius)*S, (x+radius)*S, (y+radius)*S),
+              fill=color, outline=outline, width=weight*S)
+
+
+def clock(x, y, color, r=12):
+    circle(x, y, r, None, color, 2)
+    line([(x, y-r*.6), (x, y), (x+r*.48, y+r*.22)], color, 2)
+
+
+def screen(title='', eyebrow='', tab=None):
+    global im, d
+    im = Image.new('RGB', (W*S, H*S), BG)
+    d = ImageDraw.Draw(im)
+    text(28, 27, '18:40', 16, INK, True)
+    for i in range(4):
+        box(386+i*5, 30-i*3, 3, 4+i*3, INK, 1)
+    box(416, 21, 31, 14, None, 4, INK)
+    box(419, 24, 21, 8, INK, 2)
+    box(449, 25, 3, 6, INK, 1)
+    if title:
+        text(25, 74, eyebrow.upper(), 15, SUB, True)
+        text(24, 116, title, 37, INK, True)
+    if tab is None:
+        return
+    box(0, 864, W, 96, CARD, 0)
+    line([(0, 864), (480, 864)], EDGE, 1)
+    for i, label in enumerate(['Сегодня', 'Программы', 'История', 'Прогресс']):
+        x, y = 60+i*120, 892
+        c = MINT if tab == i else SUB
+        if i == 0:
+            box(x-12, y-10, 24, 22, None, 5, c)
+            line([(x-12, y-3), (x+12, y-3)], c)
+            for dx in [-6, 6]:
+                line([(x+dx, y-13), (x+dx, y-7)], c, 3)
+        elif i == 1:
+            line([(x-17, y), (x+17, y)], c, 3)
+            for dx in [-12, -7, 7, 12]:
+                h = 6 if abs(dx) == 12 else 10
+                box(x+dx-2, y-h, 4, 2*h, c, 2)
+        elif i == 2:
+            clock(x, y, c)
         else:
-            line(d, (x + 18, 914, x + 28, 904, x + 36, 909, x + 48, 894), color, 3)
-        txt(d, (x - 3, 928), name, 13, color, name == active)
-    return image, d
+            line([(x-14,y+9), (x-4,y-3), (x+3,y+3), (x+14,y-10)], c, 3)
+            for dx, dy in [(-14,9),(-4,-3),(3,3),(14,-10)]:
+                circle(x+dx, y+dy, 3, c)
+        mid(x, 922, label, 15, c, i == tab)
+    grip()
 
 
-def save(image, name):
-    image.save(OUT / name, optimize=True)
+def grip():
+    box(172, 947, 136, 4, SUB, 2)
 
 
-# Today
-im, d = base("Сегодня", "Сегодня")
-txt(d, (28, 62), "ВАША ТРЕНИРОВКА", 15, MUTED, True)
-txt(d, (28, 142), "Хорошая тренировка", 32, TEXT, True)
-txt(d, (28, 180), "начинается здесь.", 32, TEXT, True)
-txt(d, (28, 229), "Программа «Сила и форма»", 18, MUTED)
-box(d, (28, 288, 452, 587), GREEN, 28)
-txt(d, (54, 317), "АКТИВНАЯ ПРОГРАММА", 17, DARK, True)
-txt(d, (54, 381), "День 1 — верх тела", 31, DARK, True)
-txt(d, (54, 428), "5 упражнений  ·  примерно 50 минут", 17, DARK)
-box(d, (54, 494, 426, 558), DARK, 16)
-txt(d, (150, 511), "Начать тренировку", 20, GREEN, True)
-txt(d, (28, 625), "Другие дни", 23, TEXT, True)
-box(d, (28, 671, 452, 743), SURFACE, 18)
-txt(d, (52, 691), "День 2 — низ тела", 20, TEXT, True)
-box(d, (28, 755, 452, 827), SURFACE, 18)
-txt(d, (52, 775), "День 3 — всё тело", 20, TEXT, True)
-save(im, "today.png")
+def save(name):
+    screens.append(name)
+    im.save(OUT/(name + '.png'), optimize=True)
 
 
-# Programs
-im, d = base("Программы", "Программы")
-txt(d, (28, 139), "Планируйте дни и упражнения.", 18, MUTED)
-box(d, (28, 192, 452, 462), GREEN, 26)
-txt(d, (52, 222), "АКТИВНАЯ ПРОГРАММА", 16, DARK, True)
-txt(d, (52, 281), "Сила и форма", 30, DARK, True)
-txt(d, (52, 326), "3 дня  ·  16 упражнений", 18, DARK)
-box(d, (52, 376, 428, 434), DARK, 15)
-txt(d, (162, 390), "Открыть план", 20, GREEN, True)
-txt(d, (28, 506), "Дни программы", 23, TEXT, True)
-for y, n, name, sub in [
-    (553, "01", "Верх тела", "Грудь, спина, руки"),
-    (652, "02", "Низ тела", "Ноги, ягодицы, корпус"),
-    (751, "03", "Всё тело", "Сила и техника"),
-]:
-    box(d, (28, y, 452, y + 86), SURFACE, 19)
-    box(d, (48, y + 19, 96, y + 67), SURFACE_2, 12)
-    txt(d, (57, y + 28), n, 18, GREEN, True)
-    txt(d, (115, y + 13), name, 21, TEXT, True)
-    txt(d, (115, y + 46), sub, 15, MUTED)
-save(im, "programs.png")
+def rail(y, labels, selected=0, x=24):
+    w = (480-2*x-6*(len(labels)-1))/len(labels)
+    for i, label in enumerate(labels):
+        left = x+i*(w+6)
+        box(left, y, w, 45, MINT if i == selected else SOFT, 13)
+        mid(left+w/2, y+21, label, 17, DARK if i == selected else '#b3e9d0', True, w-10)
 
 
-# Workout
-im, d = base("Тренировка", "Сегодня")
-txt(d, (28, 63), "ДЕНЬ 1  ·  ВЕРХ ТЕЛА", 15, MUTED, True)
-txt(d, (28, 142), "Упражнение 2 из 5", 19, MUTED)
-box(d, (28, 183, 452, 190), LINE, 3)
-box(d, (28, 183, 192, 190), GREEN, 3)
-box(d, (28, 224, 452, 768), SURFACE, 26)
-txt(d, (52, 249), "СЕЙЧАС", 16, GREEN, True)
-box(d, (305, 247, 427, 282), SURFACE_2, 13)
-txt(d, (319, 254), "ПОДХОД 2 / 4", 13, GREEN, True)
-txt(d, (52, 302), "Жим гантелей лёжа", 29, TEXT, True)
-txt(d, (52, 349), "Грудь  ·  трицепс", 17, MUTED)
-box(d, (52, 400, 428, 459), SURFACE_2, 14)
-txt(d, (68, 417), "Прошлый раз", 17, MUTED)
-txt(d, (269, 416), "20 кг × 10", 19, TEXT, True)
-for x, label, value in [(52, "ВЕС", "22 кг"), (246, "ПОВТОРЕНИЯ", "10")]:
-    box(d, (x, 486, x + 182, 592), BG, 15, LINE)
-    txt(d, (x + 16, 501), label, 14, MUTED, True)
-    txt(d, (x + 16, 537), value, 28, TEXT, True)
-txt(d, (52, 625), "После подхода — отдых 1:30", 17, MUTED)
-box(d, (52, 680, 428, 741), GREEN, 15)
-txt(d, (133, 696), "Завершить подход", 20, DARK, True)
-txt(d, (28, 804), "Далее: тяга гантели в наклоне", 18, MUTED)
-save(im, "workout.png")
+def scope(y):
+    rail(y, ['Все программы', 'Текущая'])
 
 
-# Progress
-im, d = base("Прогресс", "Прогресс")
-txt(d, (28, 139), "Динамика по упражнениям", 18, MUTED)
-box(d, (28, 191, 452, 252), SURFACE, 17)
-txt(d, (49, 207), "Жим гантелей лёжа", 20, TEXT, True)
-line(d, (412, 219, 421, 228, 430, 219), GREEN, 3)
-box(d, (28, 278, 452, 354), SURFACE, 18)
-txt(d, (49, 291), "ЛУЧШИЙ РЕЗУЛЬТАТ", 14, MUTED, True)
-txt(d, (49, 315), "24 кг × 8", 23, TEXT, True)
-txt(d, (332, 319), "+4 кг", 19, GREEN, True)
-box(d, (28, 378, 452, 762), SURFACE, 22)
-txt(d, (49, 399), "Рабочий вес", 22, TEXT, True)
-txt(d, (49, 435), "Нажмите на точку, чтобы увидеть результат", 14, MUTED)
-for y, label in [(509, "24"), (565, "22"), (621, "20"), (677, "18")]:
-    txt(d, (50, y - 11), label, 14, MUTED)
-    line(d, (87, y, 427, y), LINE)
-points = [(103, 671), (169, 624), (237, 621), (303, 570), (373, 510)]
-line(d, tuple(v for point in points for v in point), GREEN, 4)
-for x, y in points:
-    d.ellipse((x - 7, y - 7, x + 7, y + 7), fill=GREEN)
-box(d, (320, 471, 426, 503), DARK, 10)
-txt(d, (333, 476), "24 кг · 8", 14, GREEN, True)
-for x, label in [(92, "01.11"), (212, "08.11"), (350, "15.11")]:
-    txt(d, (x, 709), label, 14, MUTED)
-txt(d, (28, 805), "История результатов по датам", 18, MUTED)
-save(im, "progress.png")
+def analytics(tab):
+    screen('Прогресс', 'Динамика', 3)
+    rail(157, ['Обзор','Упражнения','Регулярность'], tab)
+    scope(214)
 
 
-# History
-im, d = base("История", "История")
-txt(d, (28, 139), "Завершённые тренировки программы", 18, MUTED)
-box(d, (28, 190, 452, 253), SURFACE, 17)
-txt(d, (49, 207), "Сила и форма", 20, TEXT, True)
-line(d, (412, 219, 421, 228, 430, 219), GREEN, 3)
-txt(d, (28, 288), "НОЯБРЬ", 15, MUTED, True)
-for y, day, name, detail in [
-    (329, "15", "Верх тела", "5 упражнений · 52 минуты"),
-    (449, "12", "Низ тела", "6 упражнений · 48 минут"),
-    (569, "08", "Всё тело", "5 упражнений · 55 минут"),
-    (689, "04", "Верх тела", "5 упражнений · 50 минут"),
-]:
-    box(d, (28, y, 452, y + 104), SURFACE, 18)
-    txt(d, (51, y + 13), day, 30, GREEN, True)
-    txt(d, (105, y + 15), name, 21, TEXT, True)
-    txt(d, (105, y + 48), detail, 16, MUTED)
-    txt(d, (389, y + 29), "›", 27, GREEN, True)
-save(im, "history.png")
+def row(y, left, right, size=22):
+    text(45, y, left, size, INK, True)
+    text(435, y, right, 17, MINT, True, 'r')
+
+
+def stats(y, data):
+    for x, (value, label) in zip([104, 240, 376], data):
+        mid(x, y, value, 24, INK, True, 132)
+        mid(x, y+30, label, 16, SUB, False, 130)
+
+
+def calendar(y, weeks):
+    for i, day in enumerate(['Пн','Вт','Ср','Чт','Пт','Сб','Вс']):
+        x = 72+i*56
+        mid(x, y, day, 16, SUB)
+        for j in range(weeks):
+            n = i+1+7*(j+4-weeks)
+            active = n in days
+            selected = n == 26 and weeks > 1
+            cy = y+44+53*j
+            box(x-23, cy-22, 46, 46, MINT if selected else SOFT if active else BG, 13)
+            if weeks == 1:
+                if active:
+                    line([(x-9,cy),(x-3,cy+6),(x+9,cy-7)],MINT,3)
+                else:
+                    circle(x,cy,2,SUB)
+                continue
+            mid(x, cy-2, n, 18, DARK if selected else MINT if active else SUB, active)
+            if active:
+                circle(x, cy+15, 2, DARK if selected else MINT)
+
+
+screen(tab=0)
+text(24, 70, 'СЕГОДНЯ', 15, SUB, True)
+text(24, 110, 'Хорошая тренировка', 34, INK, True)
+text(24, 151, 'начинается здесь.', 34, INK, True)
+text(24, 201, 'Программа «Сила и форма»', 18, SUB)
+for x in [369,426]:
+    box(x-24, 177, 48, 48, CARD, 13)
+line([(353,201),(385,201)], MINT, 3)
+for x in (358,362,376,380):
+    box(x-1, 192, 3, 18, MINT, 1)
+for i in range(8):
+    a = pi*i/4
+    line([(426+cos(a)*r,201+sin(a)*r) for r in (9,14)],MINT,4)
+circle(426,201,11,MINT)
+circle(426,201,5,CARD)
+box(24, 247, 432, 242, MINT, 25)
+text(48, 279, 'АКТИВНАЯ ПРОГРАММА', 15, DARK, True)
+text(48, 327, 'День 1 · Верх тела', 31, DARK, True)
+text(48, 367, 'Сила и форма', 19, DARK)
+box(48, 397, 384, 56, DARK, 15)
+mid(240, 424, 'Начать тренировку', 21, MINT)
+mid(240, 470, 'Посмотреть программу ›', 16, DARK)
+box(24, 511, 432, 241)
+row(546, 'Эта неделя','Прогресс ›')
+calendar(592, 1)
+stats(689, [('3 из 3','Тренировки'),('2 ч 30 мин','Время'),('54','Подходы')])
+text(24, 790, 'Другие дни', 22, INK, True)
+box(24, 817, 432, 62)
+text(46, 839, 'День 2 · Ноги и корпус', 18, INK, True)
+save('today')
+
+screen('Программы','Планирование',1)
+text(24,165,'Тренируйся по своему плану.',19,SUB)
+box(398, 143, 58, 54, SOFT, 14)
+mid(427, 167,'+',32,MINT)
+text(24, 239, 'Активная программа', 22, INK, True)
+for i, title in enumerate(['Сила и форма','Домашний сплит','Базовый курс','Круговые тренировки']):
+    y = 275+i*146
+    box(24,y,432,128,MINT if not i else CARD,21)
+    text(45,y+39,title,24,DARK if not i else INK,True,width=260)
+    box(316,y+22,120,35,DARK if not i else EDGE,15)
+    mid(376,y+38,'Неактивна' if i else 'Активна',15,SUB if i else MINT)
+    text(45,y+88,'Открыть программу и тренировочные дни →',17,SUB if i else DARK,width=390)
+save('programs')
+
+screen('История','Журнал',2)
+text(24,165,'Завершённые тренировки.',19,SUB)
+scope(204)
+text(24,292,'Тренировки · 12',23,INK,True)
+for i,(day,duration) in enumerate([(26,52),(24,48),(22,50),(17,46)]):
+    y=324+134*i
+    box(24,y,432,120)
+    text(45,y+28,titles[(2-i)%3],22,INK,True)
+    text(45,y+60,f'Сила и форма  ·  {duration}:00',17,SUB)
+    text(45,y+93,f'2027-02-{day}',16,SUB)
+    box(305,y+74,130,33,SOFT,14)
+    mid(370,y+89,'Завершена',16,MINT)
+    for dy in [22,29,36]:
+        circle(416,y+dy,2,SUB)
+save('history')
+
+screen('Верх тела','Тренировка')
+text(24,169,'Упражнение 2 из 6',19,SUB)
+text(456,169,'17%',18,MINT,True,'r')
+box(24,197,432,8,EDGE,4)
+box(24,197,72,8,MINT,4)
+box(24,230,432,495)
+row(269,'Жим гантелей лёжа','',25)
+circle(420,270,13,None,MINT)
+mid(420,269,'i',18,MINT)
+text(45,311,'Готово',18,MINT,True)
+text(435,311,'16 кг × 10',19,INK,True,'r')
+text(45,348,'Отдых · 1:30',17,SUB)
+line([(45,377),(435,377)])
+text(45,406,'СЕЙЧАС · ПОДХОД 2 / 3',16,MINT,True)
+for x,label,val in [(45,'Вес, кг',16),(247,'Повторения',10)]:
+    text(x,448,label,18,SUB,True)
+    box(x,469,188,61,BG,13,EDGE)
+    text(x+16,498,val,25,INK,True)
+box(45,551,390,51,SOFT,12)
+text(64,575,'Нормально',18,INK,True)
+line([(400,574),(407,581),(414,574)],MINT,3)
+box(45,620,390,57,MINT,14)
+mid(240,647,'Завершить подход',20,DARK)
+text(45,700,'Подход 3 · далее',16,SUB)
+box(24,747,432,172,CARD,16,EDGE)
+text(42,789,'Отдых',17,SUB,True)
+text(111,786,'1:24',32,INK,True)
+for i,val in enumerate(['1:00','1:30','2:00']):
+    x=197+i*83
+    box(x,764,75,47,MINT if i==1 else SOFT,13)
+    mid(x+37,787,val,18,DARK if i==1 else MINT)
+box(42,839,167,56,BG,14,EDGE)
+mid(125,865,'01  :  30',22,INK)
+for x in [262,332,402]:
+    box(x-28,839,56,56,SOFT,14)
+d.polygon([(255*S,855*S),(273*S,867*S),(255*S,879*S)],fill=SUB)
+box(323,858,18,18,MINT,3)
+d.arc((391*S,856*S,413*S,878*S),-90,205,fill=MINT,width=3*S)
+line([(396,850),(401,856),(396,862)],MINT,3)
+grip()
+save('workout')
+
+
+def wallpaper(dim=False):
+    screen()
+    for y in range(960):
+        t = (1+sin(y/183-1.3))/2
+        rgb = tuple(int((a+b*t)*(.41 if dim else 1)) for a,b in [(10,47),(26,104),(38,79)])
+        line([(0,y),(480,y)], rgb, 1)
+    for layer, fill in enumerate(['#317771','#20565c','#174247','#102e36','#0c202b']):
+        pts = [(x, 528+layer*80+50*sin(x/92+layer*2)+23*sin(x/49+layer)+sin(x/8)) for x in range(481)]
+        d.polygon([(x*S,y*S) for x,y in pts+[(480,960),(0,960)]],fill=fill if not dim else '#0b1a20')
+    c = '#547172' if dim else INK
+    circle(240,65,10,None,c,3)
+    box(226,65,28,21,c,5)
+    mid(240,139,'Воскресенье, 28 февраля',21,c,False)
+    mid(240,235,'18:42' if dim else '18:40',107,c,False)
+    grip()
+
+
+def alarm(x,y,r):
+    clock(x,y,MINT,r)
+    for side in (-1,1):
+        line([(x+side*r*.55,y-r*1.1),(x+side*r*1.05,y-r*.62)],MINT,3)
+        line([(x+side*r*.55,y+r*.84),(x+side*r*.82,y+r*1.12)],MINT,3)
+
+
+wallpaper()
+box(19,346,442,166,'#132828',29)
+circle(60,386,21,SOFT)
+alarm(60,386,10)
+text(94,385,'Workout Logger',18,INK,True)
+text(431,385,'01:24',24,MINT,True,'r')
+text(42,437,'Отдых между подходами',24,INK,True)
+text(42,476,'До 18:42:00',19,SUB)
+save('countdown')
+
+wallpaper(True)
+box(32,326,416,312,CARD,31)
+circle(240,403,44,SOFT)
+alarm(240,404,21)
+mid(240,480,'WORKOUT LOGGER',16,MINT)
+mid(240,521,'Отдых завершён',30)
+box(57,551,366,63,MINT,17)
+mid(240,581,'Остановить сигнал',21,DARK)
+save('alert')
+
+analytics(0)
+rail(226+48,['7 дней','14 дней','4 недели','12 недель'],2)
+text(29,356,'‹ Ранее',18,MINT,True)
+text(450,356,'01.02 — 28.02.2027',19,INK,True,'r')
+box(24,388,432,454)
+row(422,'По неделям','Сравнить ›')
+stats(472,[('12','Занятия'),('10 ч 00 мин','Время'),('216','Подходы')])
+rail(532,['Занятия','Время','Подходы'],0,46)
+for i,n in enumerate([3,4,2,3]):
+    x=94+i*97
+    h=n*28
+    box(x-25,733-h,50,h,MINT if i==3 else '#447660',8)
+    mid(x,713-h,n,18,MINT if i==3 else INK)
+    mid(x,754,f'{1+i*7:02}.02',17,MINT if i==3 else SUB)
+box(45,782,390,46,SOFT,12)
+text(61,804,'22.02 — 28.02',17,INK,True)
+text(420,804,'3 трен.',17,MINT,True,'r')
+save('overview')
+
+analytics(1)
+box(24,280,432,125)
+text(45,308,'Жим гантелей лёжа',23,INK,True)
+text(45,344,'Вес одной гантели',17,SUB)
+text(45,378,'Сменить упражнение',18,MINT,True)
+line([(245,376),(251,382),(257,376)],MINT,3)
+box(24,424,432,350)
+text(45,471,'30 повт.',26,INK,True)
+box(187,445,248,50,SOFT,14)
+mid(300,469,'Сумма повторений',18,MINT)
+line([(399,467),(405,473),(411,467)],MINT,3)
+for y in (551,599,647):
+    line([(50,y),(430,y)],EDGE,1)
+points=[(93+i*98,647-(n-25)*19) for i,n in enumerate([25,28,27,30])]
+line(points,MINT,4)
+for i,(x,y) in enumerate(points):
+    circle(x,y,9 if i==3 else 6,CARD if i==3 else MINT,MINT,3)
+    mid(x,y-26,[25,28,27,30][i],19,MINT if i==3 else INK)
+    mid(x,677,f'{1+i*7:02}.02',17,MINT if i==3 else SUB)
+box(45,701,390,59,SOFT,12)
+mid(240,717,'22.02.2027',17,INK)
+mid(240,741,'+3 повт. к 15.02.2027',16,MINT)
+mid(68,727,'‹',27,MINT)
+mid(412,727,'›',27,SUB)
+box(24,790,432,65)
+text(45,821,'Все подходы · 22.02.2027',21,INK,True)
+save('progress')
+
+analytics(2)
+box(24,280,432,428)
+mid(240,321,'1 февр. — 28 февр. 2027',20)
+for x,v in [(69,'‹'),(411,'›')]:
+    box(x-21,300,42,43,SOFT,11)
+    mid(x,318,v,25,MINT)
+calendar(375,4)
+box(45,610,390,79,SOFT,15)
+text(61,633,'Спина и плечи',20,INK,True)
+text(61,665,'26 февр. · 52 мин · Подходы: 18',16,SUB)
+mid(411,648,'›',26,MINT)
+box(24,726,432,128)
+row(754,'Ритм тренировок','Упражнения ›',21)
+stats(798,[('3','В неделю'),('2,3','Интервал, дн.'),('5','Макс., дн.')])
+save('regularity')
+
+# The overview is a public, generated index of the same nine previews.
+sheet = Image.new('RGB',(1504,2980),'#091311')
+for i,name in enumerate(screens):
+    with Image.open(OUT/(name+'.png')) as img:
+        sheet.paste(img.resize((480,960),Image.Resampling.LANCZOS),
+                    (16+496*(i%3),25+975*(i//3)))
+sheet.save(OUT/'contact-sheet.png',optimize=True)
